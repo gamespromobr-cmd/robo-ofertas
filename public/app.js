@@ -198,7 +198,7 @@ function offerCard(o, { selectable = true, isNew = false } = {}) {
    <div class="acts">
     ${o.product_url ? `<a class="btn ghost sm" href="${esc(o.product_url)}" target="_blank" rel="noopener">Abrir na loja</a>` : ''}
     ${o.status === 'ok' ? `<button class="btn sm" onclick="openPublish([${o.id}])">Publicar</button>`
-      : o.status === 'sem_link' || o.status === 'erro' ? `<button class="btn sm" onclick="pasteLink(${o.id})">Colar link</button>` : ''}
+      : o.status === 'sem_link' || o.status === 'erro' ? `<a class="btn ghost sm" href="${esc(storeSearchUrl(o))}" target="_blank" rel="noopener" title="Procurar o produto na loja">🔎</a><button class="btn sm" onclick="pasteLink(${o.id})">Colar link</button>` : ''}
     <button class="btn ghost sm" title="Ignorar" onclick="ignoreOffer(${o.id})">✕</button>
    </div></div>`;
 }
@@ -206,9 +206,21 @@ function selBundle(key) { (S.feedRows || []).filter((o) => o.bundle_key === key 
 function toggleSel(id, on) { on ? feedSel.add(id) : feedSel.delete(id); $(`#of-${id}`)?.classList.toggle('sel', on); renderBulk(); }
 function renderBulk() { const b = $('#bulk'); if (!b) return; b.style.display = feedSel.size ? 'flex' : 'none'; b.querySelector('b').textContent = feedSel.size; }
 async function ignoreOffer(id) { await guard(async () => { await api(`offer/${id}/ignore`, {}); $(`#of-${id}`)?.remove(); }); }
+// Busca do produto no site da loja (abre no seu navegador) para achar o link quando o grupo usa link protegido
+function storeSearchUrl(o) {
+  const q = String((o.title || '').includes(' — ') ? o.title.split(' — ').pop() : o.title || '').replace(/\(.*?\)|[|•]/g, ' ').replace(/\s+/g, ' ').trim();
+  const e = encodeURIComponent(q);
+  const slug = q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return { amazon: `https://www.amazon.com.br/s?k=${e}`, mercadolivre: `https://lista.mercadolivre.com.br/${slug}`, shopee: `https://shopee.com.br/search?keyword=${e}`,
+    aliexpress: `https://pt.aliexpress.com/w/wholesale-${slug}.html`, magalu: `https://www.magazineluiza.com.br/busca/${e}/`, kabum: `https://www.kabum.com.br/busca/${slug}` }[o.store] || `https://www.google.com/search?q=${e}`;
+}
 function pasteLink(id) {
-  openModal(`<h2>Colar o link do produto</h2><p class="muted">O link original desta oferta não pôde ser aberto (protegido ou sem link). Cole o link do produto na loja (pode ser o seu link de afiliado também).</p>
-   <input type="url" id="pl-url" placeholder="https://..."><div class="btns"><button class="btn" onclick="savePaste(${id})">Salvar</button><button class="btn ghost" onclick="closeModal()">Cancelar</button></div>`);
+  const o = (S.feedRows || []).find((x) => x.id === id) || {};
+  openModal(`<h2>Colar o link do produto</h2><p class="muted">O grupo de origem usou um link protegido (ex.: desconto.games), que o robô não consegue abrir. ${o.store === 'amazon' ? 'Na Amazon não existe busca automática para quem ainda não tem 10 vendas no mês (regra da API da Amazon).' : ''}</p>
+   ${o.title ? `<p><b>${esc(o.title)}</b>${o.price ? ' · ' + brl(o.price) : ''}</p>` : ''}
+   <ol class="muted" style="padding-left:18px;margin:8px 0"><li>Clique em <b>Procurar na loja</b> (abre a busca numa aba nova).</li><li>Abra o produto certo e copie o endereço da página (ou o link da SiteStripe).</li><li>Cole aqui e salve: o robô troca pelo seu link de afiliado.</li></ol>
+   ${o.title ? `<a class="btn sec" href="${esc(storeSearchUrl(o))}" target="_blank" rel="noopener">🔎 Procurar na ${esc(store(o.store) || 'loja')}</a>` : ''}
+   <label>Link do produto</label><input type="url" id="pl-url" placeholder="https://..." onkeydown="if(event.key==='Enter')savePaste(${id})"><div class="btns"><button class="btn" onclick="savePaste(${id})">Salvar</button><button class="btn ghost" onclick="closeModal()">Cancelar</button></div>`);
   $('#pl-url').focus();
 }
 async function savePaste(id) { await guard(async () => { const o = await api(`offer/${id}/link`, { url: $('#pl-url').value }); closeModal(); toast(o.status === 'ok' ? 'Pronta para publicar ✔' : 'Salvo, mas essa loja não está nos seus programas'); render(); }); }
