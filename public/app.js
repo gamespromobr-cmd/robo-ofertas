@@ -2,6 +2,7 @@
 const NAV = [
   ['inicio', '⌂', 'Início'],
   ['feed', '✦', 'Feed de Ofertas'],
+  ['curadoria', '✓', 'Curadoria'],
   ['publicar', '＋', 'Publicar Oferta'],
   ['minhas', '◈', 'Minhas Ofertas'],
   ['cupons', '%', 'Cupons'],
@@ -15,7 +16,7 @@ const NAV = [
   ['whatsapp', '◉', 'WhatsApp e Grupos'],
   ['lojas', '🏷', 'Programas de Afiliado'],
   ['templates', '✎', 'Templates'],
-  ['site', '⚙', 'Site, links e ajustes'],
+  ['config', '⚙', 'Configurações'],
   ['ferramentas', '🔧', 'Ferramentas'],
 ];
 const STORE_NAME = { mercadolivre: 'Mercado Livre', amazon: 'Amazon', shopee: 'Shopee', aliexpress: 'AliExpress', awin: 'Awin', magalu: 'Magalu', kabum: 'KaBuM!', pichau: 'Pichau', terabyte: 'Terabyte' };
@@ -107,7 +108,7 @@ async function pInicio() {
     [w.status === 'conectado', 'Conectar o WhatsApp do robô', 'whatsapp'],
     [S.state.configured.length > 0, 'Cadastrar pelo menos uma loja (Programas de Afiliado)', 'lojas'],
     [(cfg.feedSources || []).length > 0, 'Escolher grupos para monitorar no Feed', 'whatsapp'],
-    [!!cfg.profile.shortBase, 'Ligar os links curtos com o seu domínio', 'site'],
+    [!!cfg.profile.shortBase, 'Ligar os links curtos com o seu domínio', 'config'],
     [autos.some((a) => a.enabled), 'Criar um Divulgador automático', 'divulgador'],
   ];
   return `<div class="stats">
@@ -210,6 +211,7 @@ async function openPublish(ids) {
    <label>Grupos</label>${groupPicker('pub-groups', [], { onlyAdmin: true })}
    <div class="row"><div><label>Template</label><select id="pub-tpl" onchange="pubPreview(${ids[0]})">${tplOptions()}</select></div>
    <div><label>Quando</label><input type="datetime-local" id="pub-at"></div></div>
+   <div class="row"><div><label>Imagem</label><select id="pub-art"><option value="">Padrão (${S.cfg.images?.mode === 'arte' ? 'arte' : 'foto original'})</option><option value="foto">Foto original</option><option value="arte">Arte (template de imagem)</option></select></div></div>
    ${wp ? '<label class="inline"><input type="checkbox" id="pub-site" checked> Publicar também no site</label>' : ''}
    ${ids.length === 1 ? '<label>Mensagem (pode editar)</label><textarea id="pub-text" style="min-height:200px"></textarea><p class="muted">O link é criado na hora de enviar.</p>' : `<p class="muted">Cada oferta usa o template escolhido. ${ids.length > 1 ? 'Elas entram na fila e saem uma de cada vez, com a espera configurada.' : ''}</p>`}
    <div class="btns"><button class="btn" id="pub-go" onclick="doPublish([${ids}])">Publicar</button><button class="btn ghost" onclick="closeModal()">Cancelar</button></div>`);
@@ -225,7 +227,7 @@ async function doPublish(ids) {
   if (text) text = text.replace('🔗 (link gerado na hora de enviar)', '{link}');
   $('#pub-go').disabled = true;
   await guard(async () => {
-    const res = await api('publish', { offerIds: ids, targets, templateId: $('#pub-tpl').value || null, at, site, text: text && text.includes('{link}') ? null : text });
+    const res = await api('publish', { offerIds: ids, targets, templateId: $('#pub-tpl').value || null, at, site, art: $('#pub-art').value || null, text: text && text.includes('{link}') ? null : text });
     const errs = res.filter((r) => r.error);
     closeModal(); feedSel.clear();
     toast(errs.length ? `${res.length - errs.length} na fila · ${errs.length} com erro: ${errs[0].error}` : `${res.reduce((a, r) => a + (r.queued || 0), 0)} envios na fila ✔`, !!errs.length);
@@ -290,6 +292,20 @@ async function manualCreate(andPublish) {
   });
 }
 
+// ---------- Curadoria ----------
+let curSel = new Set();
+async function pCuradoria() {
+  const rows = await api('curation');
+  curSel = new Set();
+  return `<div class="card"><h2>Curadoria</h2><p class="muted">Ofertas que um Divulgador automático (no modo "Mandar para a Curadoria") separou para você aprovar. Ao aprovar, elas saem nos grupos daquele divulgador.</p>
+   <div class="btns" style="margin:0"><button class="btn" onclick="decide(true)">Aprovar selecionadas</button><button class="btn danger" onclick="decide(false)">Descartar selecionadas</button><button class="btn ghost" onclick="document.querySelectorAll('.cur-ck').forEach(c=>{c.checked=true;curSel.add(Number(c.value))})">Selecionar todas</button></div></div>
+   ${rows.length ? `<div class="grid">${rows.map((o) => offerCard(o, { selectable: false }).replace('<div class="img">', `<div class="img"><input type="checkbox" class="ck cur-ck" value="${o.id}" onchange="this.checked?curSel.add(${o.id}):curSel.delete(${o.id})">`)).join('')}</div>` : '<div class="card"><p class="muted">Nada esperando aprovação.</p></div>'}`;
+}
+async function decide(approve) {
+  if (!curSel.size) return toast('Selecione ofertas', true);
+  await guard(async () => { const r = await api('curation', { ids: [...curSel], approve }); const errs = r.filter((x) => x.error); toast(errs.length ? `${errs.length} com erro: ${errs[0].error}` : approve ? 'Aprovadas e na fila ✔' : 'Descartadas'); render(); });
+}
+
 // ---------- Minhas Ofertas ----------
 async function pMinhas() {
   const r = await api('feed?published=1&hours=720&limit=100');
@@ -300,20 +316,17 @@ async function pMinhas() {
 // ---------- Cupons ----------
 async function pCupons() {
   const list = await api('coupons');
-  return `<div class="card"><h2>Novo cupom</h2><div class="row"><select id="c-store">${storeOpts().map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input type="text" id="c-code" placeholder="CÓDIGO"><input type="text" id="c-desc" placeholder="Ex.: R$ 50 OFF acima de R$ 350"><input type="url" id="c-link" placeholder="Link (opcional)"><button class="btn" onclick="addCoupon()">Salvar</button></div>
+  return `<div class="card"><h2>Novo cupom</h2><div class="row"><select id="c-store">${storeOpts().map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input type="text" id="c-code" placeholder="CÓDIGO"><input type="text" id="c-disc" placeholder="Desconto (ex.: R$ 50 OFF)"><input type="text" id="c-max" placeholder="Limitado a (opcional)"><input type="text" id="c-min" placeholder="Compra mínima (opcional)"></div>
+   <div class="row" style="margin-top:8px"><input type="text" id="c-desc" placeholder="Descrição (ex.: válido para casa e decoração)"><input type="url" id="c-link" placeholder="Link (opcional)"><button class="btn" onclick="addCoupon()">Salvar</button></div>
    <p class="muted">Os cupons que aparecem nos grupos monitorados (posts "Novo cupom…") entram aqui sozinhos.</p></div>
    <div class="grid">${list.map((c) => `<div class="card" style="margin:0"><div class="meta" style="display:flex;justify-content:space-between"><b>${esc(store(c.store))}</b><span class="tag ${c.active ? 'ok' : ''}">${c.active ? 'ativo' : 'inativo'}</span></div>
-     <pre style="font-size:18px;font-weight:700;text-align:center;letter-spacing:.05em">${esc(c.code)}</pre><div class="muted">${esc(c.description || '')}</div><div class="muted">${esc(c.source_name || c.source || '')} · ${ago(c.created_at)}</div>
+     <pre style="font-size:18px;font-weight:700;text-align:center;letter-spacing:.05em">${esc(c.code)}</pre><div><b>${esc(c.discount || '')}</b> ${c.max_discount ? '· limitado a ' + esc(c.max_discount) : ''} ${c.min_value ? '· a partir de ' + esc(c.min_value) : ''}</div><div class="muted">${esc(c.description || '')}</div><div class="muted">${esc(c.source_name || c.source || '')} · ${ago(c.created_at)}</div>
      <div class="btns"><button class="btn sm" onclick="publishCoupon(${c.id})">Publicar</button><button class="btn ghost sm" onclick="navigator.clipboard.writeText('${esc(c.code)}');toast('Copiado')">Copiar</button><button class="btn ghost sm" onclick="toggleCoupon(${c.id})">${c.active ? 'Desativar' : 'Ativar'}</button><button class="btn ghost sm" onclick="delCoupon(${c.id})">✕</button></div></div>`).join('') || '<p class="muted">Nenhum cupom ainda.</p>'}</div>`;
 }
-async function addCoupon() { await guard(async () => { await api('coupons', { store: $('#c-store').value, code: $('#c-code').value, description: $('#c-desc').value, link: $('#c-link').value }); render(); }); }
+async function addCoupon() { await guard(async () => { await api('coupons', { store: $('#c-store').value, code: $('#c-code').value, discount: $('#c-disc').value, max_discount: $('#c-max').value, min_value: $('#c-min').value, description: $('#c-desc').value, link: $('#c-link').value }); render(); }); }
 async function toggleCoupon(id) { const c = (await api('coupons')).find((x) => x.id === id); await api('coupons', { ...c, active: !c.active }); render(); }
 async function delCoupon(id) { await api('coupons/' + id, undefined, 'DELETE'); render(); }
-async function publishCoupon(id) {
-  const c = (await api('coupons')).find((x) => x.id === id);
-  const text = `🎟️ *CUPOM ${store(c.store).toUpperCase()}*\n\n${c.description ? c.description + '\n' : ''}Código: *${c.code}*${c.link ? '\n\n👉 ' + c.link : ''}`;
-  openMessage(text);
-}
+async function publishCoupon(id) { const r = await api(`coupons/${id}/text`); openMessage(r.text); }
 
 // ---------- Links ----------
 async function pLinks() {
@@ -349,7 +362,7 @@ async function pDivulgador() {
   const list = await api('automations');
   S.automations = list;
   return `<div class="card"><h2>Divulgador automático</h2><p class="muted">Escolhe sozinho a melhor oferta do Feed que passa nas suas regras e publica nos seus grupos, respeitando o intervalo e o horário. Prioridade: selo Imperdível → Excelente → Bom preço → maior desconto → mais nova.</p>
-   ${list.length ? `<div class="list">${list.map((a, i) => `<div class="item" onclick="editAutomation(${i})"><span class="tag ${a.enabled ? 'ok' : 'bad'}">${a.enabled ? 'ligado' : 'pausado'}</span><b>${esc(a.name)}</b><small>a cada ${a.config.intervalMin} min · ${a.config.targets.length} grupo(s)${a.last_post_at ? ' · último post ' + ago(a.last_post_at) : ''}</small></div>`).join('')}</div>` : '<p>Nenhum divulgador ainda.</p>'}
+   ${list.length ? `<div class="list">${list.map((a, i) => `<div class="item" onclick="editAutomation(${i})"><span class="tag ${a.enabled ? 'ok' : 'bad'}">${a.enabled ? 'ligado' : 'pausado'}</span><b>${esc(a.name)}</b><small>${a.config.mode === 'curadoria' ? 'curadoria' : 'a cada ' + a.config.intervalMin + ' min'} · ${a.config.targets.length} grupo(s)${a.last_post_at ? ' · último post ' + ago(a.last_post_at) : ''}</small></div>`).join('')}</div>` : '<p>Nenhum divulgador ainda.</p>'}
    <div class="btns"><button class="btn" onclick="editAutomation(-1)">+ Criar divulgador</button></div></div>`;
 }
 function editAutomation(i) {
@@ -365,6 +378,8 @@ function automationEditor() {
    <h3>Para onde vai</h3>${groupPicker('a-targets', c.targets, { onlyAdmin: true })}
    <div class="row"><div><label>Template</label><select id="a-tpl">${tplOptions(c.templateId)}</select></div>
     <div><label>&nbsp;</label><label class="inline"><input type="checkbox" id="a-site" ${c.site ? 'checked' : ''} ${S.cfg.wordpress?.enabled ? '' : 'disabled'}> Publicar também no site</label></div></div>
+   <div class="row"><div><label>O que fazer com as ofertas escolhidas</label><select id="a-mode"><option value="publicar" ${c.mode !== 'curadoria' ? 'selected' : ''}>Publicar sozinho</option><option value="curadoria" ${c.mode === 'curadoria' ? 'selected' : ''}>Mandar para a Curadoria (eu aprovo)</option></select></div>
+    <div><label>Imagem</label><select id="a-art"><option value="padrao" ${!c.art || c.art === 'padrao' ? 'selected' : ''}>Padrão (Templates → Imagem)</option><option value="foto" ${c.art === 'foto' ? 'selected' : ''}>Foto original</option><option value="arte" ${c.art === 'arte' ? 'selected' : ''}>Arte</option></select></div></div>
    <h3>Quais ofertas</h3>
    <label>Lojas (nenhuma marcada = todas as suas)</label>${chips('a-stores', storeOpts().filter(([k]) => S.state.configured.includes(k)), c.stores)}
    <label>Categorias (nenhuma = todas)</label>${chips('a-cats', S.state.categories.map((x) => [x, x]), c.categories)}
@@ -382,7 +397,7 @@ function automationEditor() {
 }
 function readAutomation() {
   return { id: editing.id, name: $('#a-name').value, enabled: $('#a-on').checked, config: {
-    targets: pickedGroups('a-targets'), templateId: $('#a-tpl').value || null, site: $('#a-site').checked,
+    targets: pickedGroups('a-targets'), templateId: $('#a-tpl').value || null, site: $('#a-site').checked, mode: $('#a-mode').value, art: $('#a-art').value,
     stores: chipVals('a-stores'), categories: chipVals('a-cats'), onlyGames: $('#a-games').checked, requireImage: $('#a-img').checked, includeSearchMatches: $('#a-search').checked,
     badges: chipVals('a-badges'), minDiscount: $('#a-mind').value, minPrice: $('#a-minp').value, maxPrice: $('#a-maxp').value,
     keywords: $('#a-kw').value, blockedWords: $('#a-block').value, sourceGroups: chipVals('a-src'),
@@ -508,51 +523,141 @@ async function saveCreds() {
   await saveCfg(); render();
 }
 
-// ---------- Templates ----------
+// ---------- Templates (Imagem, Texto, Cupons, CTA, CTAs Manuais) ----------
 const VARS = ['{produto}', '{loja}', '{preco}', '{preco_original}', '{desconto}', '{desconto_txt}', '{cupom}', '{parcelamento}', '{frete}', '{link}', '{cta}', '{categoria}'];
+const CVARS = ['{loja}', '{codigo}', '{desconto}', '{desconto_maximo}', '{valor_minimo}', '{link}', '{descricao}'];
+let tplTab = 'imagem';
 async function pTemplates() {
-  await loadTemplates();
-  const t = editing || S.templates[0];
-  return `<div class="row" style="grid-template-columns:260px 1fr;align-items:start"><div class="card"><h2>Templates</h2><div class="list">${S.templates.map((x) => `<div class="item" onclick="editing=${JSON.stringify(x).replace(/"/g, '&quot;')};render()"><b>${esc(x.name)}</b><small>${x.is_default ? 'padrão' : x.store ? store(x.store) : ''}</small></div>`).join('')}</div>
-   <div class="btns"><button class="btn sec" onclick="editing={name:'Novo template',body:'*{produto}* ({loja})\\n🔥 Por {preco}\\n👉 {link}'};render()">+ Novo</button></div></div>
+  const tabs = [['imagem', 'Imagem'], ['texto', 'Texto'], ['cupons', 'Cupons'], ['cta', 'CTA'], ['ctas', 'CTAs Manuais']];
+  const head = `<div class="tabs">${tabs.map(([k, l]) => `<button class="${tplTab === k ? 'on' : ''}" onclick="tplTab='${k}';editing=null;render()">${l}</button>`).join('')}</div>`;
+  if (tplTab === 'imagem') return head + await tplImagem();
+  if (tplTab === 'cta') return head + tplCta();
+  if (tplTab === 'ctas') return head + await tplCtas();
+  return head + await tplTexto(tplTab === 'cupons' ? 'cupom' : 'texto');
+}
+async function tplImagem() {
+  const im = S.cfg.images || {};
+  const arts = await api('art/templates');
+  const sel = editing?.art || im.template || 'noite';
+  return `<div class="card"><h2>Imagem das postagens</h2>
+    <label class="inline"><input type="checkbox" id="im-prev" ${im.linkPreview !== false ? 'checked' : ''}> Utilizar prévia de links (cartão com foto quando a oferta for só texto)</label>
+    <label class="inline"><input type="checkbox" id="im-wm" ${im.watermark ? 'checked' : ''}> Marca d'água (símbolo do Games Promo nas artes)</label>
+    <div class="row"><div><label>Imagem padrão das ofertas</label><select id="im-mode"><option value="foto" ${im.mode !== 'arte' ? 'selected' : ''}>Foto original do post</option><option value="arte" ${im.mode === 'arte' ? 'selected' : ''}>Arte (template abaixo)</option></select></div>
+    <div><label>Template de arte padrão</label><select id="im-tpl">${arts.map((a) => `<option value="${a.key}" ${im.template === a.key ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div></div>
+    <div class="btns"><button class="btn" onclick="saveImagens()">Salvar</button></div>
+    <p class="muted">Status do WhatsApp (cores e fonte) chega junto com a publicação no Status, na próxima etapa.</p></div>
+   <div class="row" style="grid-template-columns:260px 1fr;align-items:start"><div class="card"><h2>Templates de arte</h2><p class="muted">${arts.length} templates · cores Noite Ciano</p>
+     <div class="list">${arts.map((a) => `<div class="item" onclick="editing={art:'${a.key}'};render()" style="${a.key === sel ? 'background:var(--accent2)' : ''}"><b>${esc(a.name)}</b><small>${a.key === im.template ? 'padrão' : ''}</small></div>`).join('')}</div></div>
+    <div class="card"><h2>${esc(arts.find((a) => a.key === sel)?.name || '')}</h2><p class="muted">Prévia com a oferta mais recente do Feed que tem foto.</p>
+     <div class="row" style="grid-template-columns:1fr 1fr;align-items:start"><div><h3>Instagram (vertical)</h3><img src="api/art/preview?template=${sel}&format=instagram&watermark=${im.watermark ? 1 : 0}&t=${Date.now()}" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div>
+     <div><h3>WhatsApp / Telegram</h3><img src="api/art/preview?template=${sel}&format=whatsapp&watermark=${im.watermark ? 1 : 0}&t=${Date.now()}" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div></div></div></div>`;
+}
+async function saveImagens() { S.cfg.images = { ...(S.cfg.images || {}), linkPreview: $('#im-prev').checked, watermark: $('#im-wm').checked, mode: $('#im-mode').value, template: $('#im-tpl').value }; await saveCfg(); render(); }
+async function tplTexto(kind) {
+  S.tpls = await api('templates?kind=' + kind);
+  const t = editing?.body !== undefined ? editing : S.tpls[0] || { name: 'Novo', body: '' };
+  const vars = kind === 'cupom' ? CVARS : VARS;
+  const help = kind === 'cupom'
+    ? 'Use [se variavel]...[fim] para um trecho que só aparece quando a variável existe. Ex.: [se desconto_maximo]limitado a {desconto_maximo}[fim].'
+    : 'Linha com variável vazia some sozinha (ex.: sem cupom, a linha do cupom não aparece). Também aceita [se variavel]...[fim]. {cta} segue a aba CTA.';
+  return `<div class="row" style="grid-template-columns:260px 1fr;align-items:start"><div class="card"><h2>${kind === 'cupom' ? 'Templates de cupom' : 'Templates de texto'}</h2>
+    <div class="list">${S.tpls.map((x, i) => `<div class="item" onclick="editing=S.tpls[${i}];render()"><b>${esc(x.name)}</b><small>${x.is_default ? 'padrão' : x.store ? store(x.store) : ''}</small></div>`).join('')}</div>
+    <div class="btns"><button class="btn sec" onclick="editing={name:'Novo template',body:'',kind:'${kind}'};render()">+ Novo</button></div></div>
    <div class="card"><label>Nome</label><input type="text" id="t-name" value="${esc(t.name)}">
-    <label>Texto</label><textarea id="t-body" style="min-height:240px" oninput="tplPrev()">${esc(t.body)}</textarea>
-    <p class="muted">Variáveis: ${VARS.map((v) => `<code style="cursor:pointer" onclick="insertVar('${v}')">${v}</code>`).join(' ')}. Linha com variável vazia some sozinha (ex.: sem cupom, a linha do cupom não aparece). {cta} vira "MENOR PREÇO JÁ VISTO" etc. conforme o selo.</p>
+    <label>Texto</label><textarea id="t-body" style="min-height:240px" oninput="tplPrev('${kind}')">${esc(t.body)}</textarea>
+    <p class="muted">Variáveis: ${vars.map((v) => `<code style="cursor:pointer" onclick="insertVar('${v}','${kind}')">${v}</code>`).join(' ')}. ${help}</p>
     <div class="row"><div><label>Só para a loja</label><select id="t-store"><option value="">Todas</option>${storeOpts().map(([k, l]) => `<option value="${k}" ${t.store === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div><label>&nbsp;</label><label class="inline"><input type="checkbox" id="t-def" ${t.is_default ? 'checked' : ''}> Template padrão</label></div></div>
-    <div class="btns"><button class="btn" onclick="saveTpl(${t.id || 'null'})">Salvar</button>${t.id ? `<button class="btn danger" onclick="delTpl(${t.id})">Excluir</button>` : ''}</div>
+    <div class="btns"><button class="btn" onclick="saveTpl(${t.id || 'null'},'${kind}')">Salvar</button><button class="btn ghost" onclick="navigator.clipboard.writeText($('#t-body').value);toast('Copiado')">Copiar template</button>${t.id ? `<button class="btn danger" onclick="delTpl(${t.id})">Excluir</button>` : ''}</div>
     <h3>Prévia</h3><pre id="t-prev"></pre></div></div>`;
 }
-function insertVar(v) { const ta = $('#t-body'); const p = ta.selectionStart; ta.value = ta.value.slice(0, p) + v + ta.value.slice(p); ta.focus(); tplPrev(); }
-function tplPrev() {
-  const sample = { produto: 'Controle DualSense Branco PS5', loja: 'Mercado Livre', preco: 'R$ 379,90', preco_original: 'R$ 499,90', desconto: '24%', desconto_txt: '(-24%)', cupom: 'GAMER10', parcelamento: 'Em até 10x sem juros', frete: 'Frete grátis', link: 'https://www.gamespromo.com.br/r/Ab12Cd', cta: '🚨 *MENOR PREÇO JÁ VISTO!*', categoria: 'Periféricos' };
+function insertVar(v, kind) { const ta = $('#t-body'); const p = ta.selectionStart; ta.value = ta.value.slice(0, p) + v + ta.value.slice(p); ta.focus(); tplPrev(kind); }
+function tplPrev(kind) {
   const el = $('#t-prev'); if (!el) return;
-  el.textContent = $('#t-body').value.split('\n').map((l) => l.replace(/\{(\w+)\}/g, (m, k) => sample[k] ?? m)).join('\n');
+  const sample = kind === 'cupom'
+    ? { loja: 'Mercado Livre', codigo: 'CASA50', desconto: 'R$ 50 OFF', desconto_maximo: '', valor_minimo: 'R$ 350', link: 'https://meli.la/abc', descricao: 'Válido para casa e decoração' }
+    : { produto: 'Controle DualSense Branco PS5', loja: 'Mercado Livre', preco: 'R$ 379,90', preco_original: 'R$ 499,90', desconto: '24%', desconto_txt: '(-24%)', cupom: 'GAMER10', parcelamento: 'Em até 10x sem juros', frete: 'Frete grátis', link: 'https://www.gamespromo.com.br/r/Ab12Cd', cta: '🚨 *MENOR PREÇO JÁ VISTO!*', categoria: 'Games' };
+  let b = $('#t-body').value.replace(/\[se (\w+)\]([\s\S]*?)\[fim\]/g, (m, v, inner) => (sample[v] ? inner : ''));
+  el.textContent = b.split('\n').filter((l) => { const u = [...l.matchAll(/\{(\w+)\}/g)].map((m) => m[1]); return !(u.length && u.every((v) => !sample[v])); }).map((l) => l.replace(/\{(\w+)\}/g, (m, k) => sample[k] ?? m)).join('\n');
 }
-async function saveTpl(id) { await guard(async () => { S.templates = await api('templates', { id, name: $('#t-name').value, body: $('#t-body').value, store: $('#t-store').value, is_default: $('#t-def').checked }); editing = null; toast('Salvo ✔'); render(); }); }
+async function saveTpl(id, kind) { await guard(async () => { S.tpls = await api('templates', { id, kind, name: $('#t-name').value, body: $('#t-body').value, store: $('#t-store').value, is_default: $('#t-def').checked }); editing = null; toast('Salvo ✔'); render(); }); }
 async function delTpl(id) { if (!confirm('Excluir template?')) return; await guard(async () => { await api('templates/' + id, undefined, 'DELETE'); editing = null; render(); }); }
-
-// ---------- Site, links e ajustes ----------
-function pSite() {
-  const p = S.cfg.profile; const w = S.cfg.wordpress || {}; const s = S.cfg.sending;
-  return `<div class="card"><h2>Links com o seu domínio</h2><label>Endereço base dos links curtos</label><input type="url" id="s-short" value="${esc(p.shortBase)}" placeholder="https://www.gamespromo.com.br/r">
-    <p class="muted">Cada oferta vira algo como gamespromo.com.br/r/Ab12Cd, com contagem de cliques. Em Programas de Afiliado você escolhe, por loja, se o link sai curto ou direto.</p></div>
-   <div class="card"><h2>Publicar no site (WordPress)</h2><label class="inline"><input type="checkbox" id="w-on" ${w.enabled ? 'checked' : ''}> Ligado</label>
-    <div class="row"><div><label>Endereço do site</label><input type="url" id="w-url" value="${esc(w.url)}"></div><div><label>Usuário do WordPress</label><input type="text" id="w-user" value="${esc(w.user)}" placeholder="gp-editor"></div></div>
-    <label>Senha de aplicativo</label><input type="password" id="w-pass" value="${esc(w.appPassword)}" autocomplete="off"><p class="muted">No WordPress: Usuários → Perfil → Senhas de aplicativo → nome "robo" → copie e cole aqui.</p>
-    <div class="row"><div><label>As ofertas entram</label><select id="w-status"><option value="publish" ${w.status !== 'draft' ? 'selected' : ''}>Publicadas</option><option value="draft" ${w.status === 'draft' ? 'selected' : ''}>Como rascunho</option></select></div></div>
-    <label>Campos do tema (avançado)</label><textarea id="w-meta" style="font-family:monospace">${esc(w.metaMap)}</textarea></div>
-   <div class="card"><h2>Seus dados</h2><div class="row"><div><label>@ do Instagram</label><input type="text" id="p-insta" value="${esc(p.instagram)}"></div><div><label>Seu site (para trocar sites de outros)</label><input type="text" id="p-site" value="${esc(p.site)}"></div></div>
-    <label>Chamada padrão ({cta}) quando a oferta não tem selo</label><input type="text" id="p-cta" value="${esc(p.defaultCta)}" placeholder="Ex.: 🎮 Achado gamer do dia"></div>
-   <div class="card"><h2>Ritmo de envio</h2><div class="row"><div><label>Espera mínima entre mensagens (s)</label><input type="number" id="s-min" value="${s.minDelaySec}"></div><div><label>Espera máxima (s)</label><input type="number" id="s-max" value="${s.maxDelaySec}"></div></div>
-    <p class="muted">Uma espera aleatória entre envios ajuda a não parecer robô para o WhatsApp.</p></div>
-   <div class="btns"><button class="btn" onclick="saveSite()">Salvar tudo</button></div>`;
+function tplCta() {
+  const c = S.cfg.cta || {};
+  return `<div class="card"><h2>Chamadas ({cta})</h2><p class="muted">A chamada é a primeira linha da oferta, tipo "🚨 MENOR PREÇO JÁ VISTO!".</p>
+   <label>Fonte das chamadas</label><select id="cta-src">
+    <option value="selo" ${c.source === 'selo' ? 'selected' : ''}>Pelo selo de preço (Imperdível, Excelente, Bom preço)</option>
+    <option value="manual" ${c.source === 'manual' ? 'selected' : ''}>Manuais (frases da aba CTAs Manuais)</option>
+    <option value="manual_selo" ${!c.source || c.source === 'manual_selo' ? 'selected' : ''}>Manuais, com o selo como reserva</option></select>
+   <label class="inline"><input type="checkbox" id="cta-up" ${c.upper ? 'checked' : ''}> Chamada em CAIXA ALTA</label>
+   <label>Chamada padrão quando não houver selo nem frase manual</label><input type="text" id="cta-def" value="${esc(S.cfg.profile.defaultCta || '')}" placeholder="Ex.: 🎮 Achado gamer do dia">
+   <p class="muted">Chamadas geradas por IA (como no Afilimais) ficam para depois; por enquanto use as frases manuais.</p>
+   <div class="btns"><button class="btn" onclick="saveCta()">Salvar</button></div></div>`;
 }
-async function saveSite() {
-  Object.assign(S.cfg.profile, { shortBase: $('#s-short').value.trim().replace(/\/$/, ''), instagram: $('#p-insta').value.trim(), site: $('#p-site').value.trim(), defaultCta: $('#p-cta').value });
-  S.cfg.wordpress = { enabled: $('#w-on').checked, url: $('#w-url').value.trim(), user: $('#w-user').value.trim(), appPassword: $('#w-pass').value.trim(), status: $('#w-status').value, metaMap: $('#w-meta').value };
-  Object.assign(S.cfg.sending, { minDelaySec: Number($('#s-min').value), maxDelaySec: Number($('#s-max').value) });
+async function saveCta() { S.cfg.cta = { source: $('#cta-src').value, upper: $('#cta-up').checked }; S.cfg.profile.defaultCta = $('#cta-def').value; await saveCfg(); }
+async function tplCtas() {
+  const d = await api('ctas');
+  return `<div class="card"><h2>Listas de CTAs</h2><div class="row" style="grid-template-columns:1fr auto"><input type="text" id="cl-name" placeholder="Nome da lista (ex.: Urgência)"><button class="btn sec" onclick="addCtaList()">Criar lista</button></div>
+    <div class="chips" style="margin-top:10px">${d.lists.map((l) => `<span class="chip">${esc(l.name)} <a href="#" onclick="delCtaList(${l.id});return false">✕</a></span>`).join('') || '<span class="muted">Nenhuma lista ainda.</span>'}</div></div>
+   <div class="card"><h2>Cadastrar CTAs</h2><p class="muted">Uma frase por linha. Cole várias de uma vez para importar.</p>
+    <div class="row"><select id="ct-list"><option value="">Sem lista</option>${d.lists.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select><select id="ct-store"><option value="">Todas as lojas</option>${storeOpts().map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div>
+    <textarea id="ct-text" placeholder="🔥 CORRE QUE ACABA!\n⚡ PREÇO DE BLACK FRIDAY\n🎮 ACHADO GAMER DO DIA" style="margin-top:8px"></textarea>
+    <div class="btns"><button class="btn" onclick="addCtas()">Cadastrar</button></div></div>
+   <div class="card"><h2>CTAs (${d.ctas.length})</h2>${d.ctas.length ? `<table><tr><th>Texto</th><th>Lista</th><th>Loja</th><th></th></tr>${d.ctas.map((c) => `<tr><td>${esc(c.text)}</td><td>${esc(c.list || '')}</td><td>${esc(c.store ? store(c.store) : 'Todas')}</td><td><button class="btn ghost sm" onclick="delCta(${c.id})">✕</button></td></tr>`).join('')}</table>` : '<p class="muted">Nenhum CTA cadastrado.</p>'}</div>`;
+}
+async function addCtaList() { await guard(async () => { await api('cta-lists', { name: $('#cl-name').value }); render(); }); }
+async function delCtaList(id) { if (!confirm('Excluir a lista e as frases dela?')) return; await api('cta-lists/' + id, undefined, 'DELETE'); render(); }
+async function addCtas() { await guard(async () => { const r = await api('ctas', { listId: $('#ct-list').value || null, store: $('#ct-store').value || null, text: $('#ct-text').value }); toast(`${r.added} CTAs cadastrados`); render(); }); }
+async function delCta(id) { await api('ctas/' + id, undefined, 'DELETE'); render(); }
+
+// ---------- Configurações ----------
+let cfgTab = 'site';
+function pConfig() {
+  const tabs = [['site', 'Meu Site'], ['tema', 'Tema'], ['redes', 'Redes Sociais'], ['encurtador', 'Encurtador Próprio'], ['wordpress', 'WordPress'], ['prefs', 'Preferências'], ['seguranca', 'Segurança']];
+  const head = `<div class="tabs">${tabs.map(([k, l]) => `<button class="${cfgTab === k ? 'on' : ''}" onclick="cfgTab='${k}';render()">${l}</button>`).join('')}</div>`;
+  const v = S.cfg.vitrine || {}; const p = S.cfg.profile; const w = S.cfg.wordpress || {}; const s = S.cfg.sending; const al = S.cfg.alerts || {};
+  const url = location.origin + '/vitrine/';
+  const body = {
+    site: `<div class="card"><h2>Meu Site (vitrine de ofertas)</h2><p class="muted">Página pública com as ofertas que você publicou, cupons e lojas, como o "Meu Site" do Afilimais. Endereço: <a href="${url}" target="_blank">${url}</a></p>
+      <label class="inline"><input type="checkbox" id="v-on" ${v.enabled !== false ? 'checked' : ''}> Vitrine ligada</label>
+      <div class="row"><div><label>Título do site</label><input type="text" id="v-title" value="${esc(v.title)}"></div><div><label>Tema</label><select id="v-theme"><option value="escuro" ${v.theme !== 'claro' ? 'selected' : ''}>Escuro</option><option value="claro" ${v.theme === 'claro' ? 'selected' : ''}>Claro</option></select></div></div>
+      <label>Descrição (aparece quando o link é compartilhado)</label><input type="text" id="v-desc" value="${esc(v.description)}">
+      <label class="inline"><input type="checkbox" id="v-cats" ${v.showCategories !== false ? 'checked' : ''}> Mostrar categorias</label>
+      <h3>Rastreamento</h3><p class="muted">Só carrega depois que o visitante aceita o aviso de cookies (LGPD).</p>
+      <div class="row"><div><label>Meta Pixel ID</label><input type="text" id="v-pixel" value="${esc(v.metaPixel)}"></div><div><label>Google Tag (G-...)</label><input type="text" id="v-gtag" value="${esc(v.gtag)}"></div></div></div>`,
+    tema: `<div class="card"><h2>Tema da vitrine</h2><div class="row"><div><label>Cor primária</label><input type="text" id="v-c1" value="${esc(v.colors?.primary || '#22D3EE')}"></div><div><label>Cor secundária</label><input type="text" id="v-c2" value="${esc(v.colors?.secondary || '#0B1220')}"></div></div>
+      <p class="muted">Padrão da marca: ciano #22D3EE e azul-noite #0B1220.</p></div>`,
+    redes: `<div class="card"><h2>Redes sociais (rodapé da vitrine)</h2><div class="row">${['instagram', 'facebook', 'whatsapp', 'telegram', 'youtube', 'x', 'twitch'].map((k) => `<div><label>${k[0].toUpperCase() + k.slice(1)}</label><input type="url" id="v-s-${k}" value="${esc(v.social?.[k] || '')}"></div>`).join('')}</div>
+      <h3>Para trocar nas ofertas espelhadas</h3><div class="row"><div><label>Seu @ do Instagram</label><input type="text" id="p-insta" value="${esc(p.instagram)}"></div><div><label>Seu site</label><input type="text" id="p-site" value="${esc(p.site)}"></div></div></div>`,
+    encurtador: `<div class="card"><h2>Encurtador próprio</h2><label>Endereço base dos links curtos</label><input type="url" id="s-short" value="${esc(p.shortBase)}" placeholder="https://www.gamespromo.com.br/r">
+      <p class="muted">Cada oferta vira algo como gamespromo.com.br/r/Ab12Cd, com contagem de cliques (veja em Links e cliques). Já está funcionando no seu domínio, sem precisar mexer em DNS. Em Programas de Afiliado você escolhe, por loja, se o link sai curto ou direto.</p>
+      <p class="muted">Quer um domínio curto só para isso (como o desconto.games deles)? Compre um domínio, aponte para o IP da VPS e eu configuro.</p></div>`,
+    wordpress: `<div class="card"><h2>Publicar no WordPress</h2><label class="inline"><input type="checkbox" id="w-on" ${w.enabled ? 'checked' : ''}> Ligado</label>
+      <div class="row"><div><label>Endereço do site</label><input type="url" id="w-url" value="${esc(w.url)}"></div><div><label>Usuário</label><input type="text" id="w-user" value="${esc(w.user)}" placeholder="gp-editor"></div></div>
+      <label>Senha de aplicativo</label><input type="password" id="w-pass" value="${esc(w.appPassword)}" autocomplete="off"><p class="muted">WordPress → Usuários → Perfil → Senhas de aplicativo → nome "robo".</p>
+      <div class="row"><div><label>As ofertas entram</label><select id="w-status"><option value="publish" ${w.status !== 'draft' ? 'selected' : ''}>Publicadas</option><option value="draft" ${w.status === 'draft' ? 'selected' : ''}>Como rascunho</option></select></div></div>
+      <label>Campos do tema (avançado)</label><textarea id="w-meta" style="font-family:monospace">${esc(w.metaMap)}</textarea></div>`,
+    prefs: `<div class="card"><h2>Alertas no WhatsApp</h2><label>Seu número pessoal (com DDI e DDD)</label><input type="text" id="al-phone" value="${esc(al.phone)}" placeholder="5562999999999">
+      <label class="inline"><input type="checkbox" id="al-ml" ${al.mlSession !== false ? 'checked' : ''}> Sessão do Mercado Livre expirou</label>
+      <label class="inline"><input type="checkbox" id="al-q" ${al.queueFailures !== false ? 'checked' : ''}> Envio falhou 3 vezes</label>
+      <p class="muted">No máximo um alerta de cada tipo a cada 6 horas. Se o próprio número do robô desconectar, o alerta não tem como sair; nesse caso o aviso aparece no painel.</p></div>
+      <div class="card"><h2>Ritmo de envio</h2><div class="row"><div><label>Espera mínima entre mensagens (s)</label><input type="number" id="s-min" value="${s.minDelaySec}"></div><div><label>Espera máxima (s)</label><input type="number" id="s-max" value="${s.maxDelaySec}"></div></div></div>`,
+    seguranca: `<div class="card"><h2>Senha do painel</h2><label>Senha atual</label><input type="password" id="pw-cur" autocomplete="current-password"><label>Senha nova (mín. 10 caracteres)</label><input type="password" id="pw-new" autocomplete="new-password">
+      <div class="btns"><button class="btn" onclick="changePw()">Trocar senha</button></div><p class="muted">Depois de trocar, você precisa entrar de novo.</p></div>`,
+  }[cfgTab];
+  return head + body + (cfgTab !== 'seguranca' ? '<div class="btns"><button class="btn" onclick="saveConfigTab()">Salvar</button></div>' : '');
+}
+async function saveConfigTab() {
+  const v = S.cfg.vitrine = { ...(S.cfg.vitrine || {}) };
+  const val = (id) => $(id)?.value?.trim();
+  if (cfgTab === 'site') Object.assign(v, { enabled: $('#v-on').checked, title: val('#v-title'), theme: val('#v-theme'), description: val('#v-desc'), showCategories: $('#v-cats').checked, metaPixel: val('#v-pixel'), gtag: val('#v-gtag') });
+  if (cfgTab === 'tema') v.colors = { primary: val('#v-c1'), secondary: val('#v-c2') };
+  if (cfgTab === 'redes') { v.social = Object.fromEntries(['instagram', 'facebook', 'whatsapp', 'telegram', 'youtube', 'x', 'twitch'].map((k) => [k, val('#v-s-' + k)])); Object.assign(S.cfg.profile, { instagram: val('#p-insta'), site: val('#p-site') }); }
+  if (cfgTab === 'encurtador') S.cfg.profile.shortBase = (val('#s-short') || '').replace(/\/$/, '');
+  if (cfgTab === 'wordpress') S.cfg.wordpress = { enabled: $('#w-on').checked, url: val('#w-url'), user: val('#w-user'), appPassword: val('#w-pass'), status: val('#w-status'), metaMap: $('#w-meta').value };
+  if (cfgTab === 'prefs') { S.cfg.alerts = { phone: val('#al-phone'), mlSession: $('#al-ml').checked, queueFailures: $('#al-q').checked }; Object.assign(S.cfg.sending, { minDelaySec: Number(val('#s-min')), maxDelaySec: Number(val('#s-max')) }); }
   await saveCfg();
 }
+async function changePw() { await guard(async () => { await api('security/password', { current: $('#pw-cur').value, next: $('#pw-new').value }); toast('Senha trocada. Entre de novo.'); setTimeout(() => location.reload(), 1500); }); }
 
 // ---------- Ferramentas ----------
 async function pFerramentas() {
@@ -567,13 +672,13 @@ async function convert() {
 }
 
 // ---------- Roteador ----------
-const PAGES = { inicio: pInicio, feed: pFeed, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, site: pSite, ferramentas: pFerramentas };
+const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
 async function render() {
   const fn = PAGES[page] || pInicio;
   const nav = NAV.find((n) => n[0] === page) || (page === 'shopee' ? [0, 0, 'Feed de Ofertas · Shopee'] : NAV[0]);
   $('#page-title').textContent = nav[2];
   try { $('#main').innerHTML = await fn(); } catch (e) { $('#main').innerHTML = `<div class="card"><p class="tag bad">${esc(e.message)}</p></div>`; }
-  if (page === 'templates') tplPrev();
+  if (page === 'templates' && (tplTab === 'texto' || tplTab === 'cupons')) tplPrev(tplTab === 'cupons' ? 'cupom' : 'texto');
 }
 
 (async () => {

@@ -3,10 +3,11 @@ import { WhatsApp } from './wa.js';
 import { Mirrorer } from './mirror.js';
 import { createServer } from './server.js';
 import { getConfig } from './store.js';
-import { ingestMessage } from './feed.js';
+import { ingestMessage, recategorizeOld } from './feed.js';
 import { QueueWorker } from './publish.js';
 import { AutomationRunner } from './automations.js';
 import { cleanup } from './db.js';
+import { setAlertSender } from './alerts.js';
 
 const PORT = Number(process.env.PORT || 3100);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -28,6 +29,8 @@ const wa = new WhatsApp({
 });
 mirrorer = new Mirrorer({ sendToGroup: (jid, payload) => wa.sendToGroup(jid, payload) });
 
+setAlertSender(wa);
+recategorizeOld();
 const app = createServer({ wa });
 app.listen(PORT, HOST, () => console.log(`[painel] ouvindo em http://${HOST}:${PORT}${process.env.BASE_PATH || ''}/`));
 

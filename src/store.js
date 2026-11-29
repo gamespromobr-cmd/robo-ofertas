@@ -21,6 +21,19 @@ const DEFAULT_CONFIG = {
   feedSources: [],
   // Como o link sai no grupo, por loja: 'curto' (seu domínio) ou 'direto'
   linkModes: { amazon: 'direto' },
+  // Imagens das postagens: foto original ou arte (template de imagem)
+  images: { mode: 'foto', template: 'noite', watermark: false, linkPreview: true },
+  // Chamadas ({cta}): pelo selo de preço, pelas listas manuais ou manuais com selo de reserva
+  cta: { source: 'manual_selo', upper: false },
+  // Vitrine pública (Meu Site)
+  vitrine: {
+    enabled: true, title: 'Games Promo | Ofertas', description: 'As melhores ofertas de games, consoles e PC gamer, com link direto para a loja.',
+    theme: 'escuro', showCategories: true, metaPixel: '', gtag: '',
+    colors: { primary: '#22D3EE', secondary: '#0B1220' },
+    social: { instagram: 'https://www.instagram.com/gamespromobr/', facebook: '', whatsapp: 'https://www.gamespromo.com.br/grupos/', telegram: '', youtube: '', x: '', twitch: '' },
+  },
+  // Alertas no WhatsApp (sessão do ML expirada, número desconectado, falhas na fila)
+  alerts: { phone: '', mlSession: true, waDisconnected: true, queueFailures: true },
   // Publicação no site (WordPress)
   wordpress: { enabled: false, url: 'https://www.gamespromo.com.br', user: '', appPassword: '', status: 'publish', metaMap: '{}' },
   // Espelhamentos

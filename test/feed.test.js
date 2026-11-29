@@ -39,8 +39,14 @@ test('cupom solto e categorias', () => {
   const cp = parseCouponOnly('Novo Cupom no Mercado Livre\n10% OFF em R$79 Limitado a R$ 30 OFF\nCupom: BLACKFRIDAY\nhttps://meli.la/1d3V4De');
   assert.equal(cp.code, 'BLACKFRIDAY');
   assert.equal(cp.store, 'mercadolivre');
-  assert.deepEqual(categorize('Monitor Gamer LG 27'), { category: 'Monitores', isGames: true });
-  assert.equal(categorize('Console PlayStation 5 Slim').category, 'Consoles');
+  assert.equal(cp.discount, '10% OFF');
+  assert.equal(cp.maxDiscount, 'R$ 30');
+  assert.equal(cp.minValue, 'R$79');
+  assert.deepEqual(categorize('Monitor Gamer LG 27'), { category: 'Informática', isGames: true });
+  assert.equal(categorize('Console PlayStation 5 Slim').category, 'Games');
+  assert.equal(categorize('Smart TV Samsung 55 QLED').category, 'TV e Video');
+  assert.equal(categorize('Smartphone Samsung Galaxy A55').category, 'Smartphones');
+  assert.equal(categorize('Air Fryer Mondial 4L').category, 'Eletroportáteis');
   assert.equal(categorize('Areia para gatos 4kg').isGames, false);
   assert.ok(titleSimilarity('Headset Gamer Havit H2002d Preto', 'Headset Gamer Havit H2002D, Preto, USB') >= 0.8);
 });
@@ -72,7 +78,7 @@ test('Feed: link protegido + loja ML → acha pela busca; KaBuM fica sem afilia�
     assert.equal(a.status, 'ok', a.resolve_note);
     assert.equal(a.product_key, 'ml:MLB5555555555');
     assert.match(a.resolve_note, /achado pela busca/);
-    assert.equal(a.category, 'Jogos');
+    assert.equal(a.category, 'Games');
     const b = db.prepare('SELECT * FROM offers WHERE id=?').get(id2);
     assert.equal(b.status, 'sem_afiliacao');
     // a mesma mensagem de novo não duplica
@@ -90,6 +96,15 @@ test('Selos pelo histórico de preço', () => {
   assert.equal(feed.computeBadge(key, 290).badge, 'bom');
   assert.equal(feed.computeBadge(key, 305).badge, null);
   assert.equal(feed.computeBadge('amazon:NOVO', 100).badge, null);
+});
+
+test('Template de cupom com [se ...][fim]', async () => {
+  const { renderCoupon } = await import('../src/publish.js');
+  const t = renderCoupon({ store: 'mercadolivre', code: 'CASA50', discount: 'R$ 50 OFF', max_discount: null, min_value: 'R$ 350', link: 'https://meli.la/x', description: '' });
+  assert.match(t, /Novo cupom Mercado Livre/);
+  assert.doesNotMatch(t, /limitado/);
+  assert.match(t, /a partir de \*R\$ 350\*/);
+  assert.match(t, /```CASA50```/);
 });
 
 test('Template: linhas com variável vazia somem', () => {

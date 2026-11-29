@@ -82,24 +82,52 @@ export function parseCouponOnly(text) {
   const looksCoupon = /novo cupom|cupons? (do|da|no|na)|cupom liberado|cupom ativo|resgate o cupom/i.test(text);
   if (!looksCoupon) return null;
   const desc = text.match(/(\d{1,2}\s?%\s?OFF[^\n|]*|R\$\s?\d+\s?OFF[^\n|]*)/i);
-  return { store: p.store, code: p.coupon.toUpperCase(), description: desc ? stripEmoji(desc[1]) : null };
+  const disc = text.match(/(\d{1,2}\s?%|R\$\s?[\d.,]+)\s?(?:de\s)?(?:OFF|desconto)/i);
+  const max = text.match(/limitado a\s*(R\$\s?[\d.,]+)/i) || text.match(/m[aá]ximo (?:de )?(R\$\s?[\d.,]+)/i);
+  const min = text.match(/(?:acima de|a partir de|compras? (?:acima|a partir) de|m[ií]nim[oa] (?:de )?|em)\s*(R\$\s?[\d.,]+)/i);
+  return {
+    store: p.store, code: p.coupon.toUpperCase(), description: desc ? stripEmoji(desc[1]) : null,
+    discount: disc ? disc[1].replace(/\s/g, '') + ' OFF' : null, maxDiscount: max ? max[1] : null, minValue: min ? min[1] : null,
+  };
 }
 
 // ---------------- Categorias (foco em games, PC e hardware) ----------------
 const CATEGORIES = [
-  ['Consoles', /\b(console|playstation 5|ps5 slim|ps5 pro|xbox series|nintendo switch( 2| oled| lite)?|steam deck|rog ally|legion go)\b/i, true],
-  ['Jogos', /\b(jogo|game|edi[cç][aã]o (deluxe|standard|gold|completa)|m[ií]dia f[ií]sica|ps5|ps4|xbox one|switch)\b/i, true],
-  ['Placas de vídeo', /\b(placa de v[ií]deo|rtx\s?\d{4}|gtx\s?\d{3,4}|radeon|rx\s?\d{4})\b/i, true],
-  ['Processadores', /\b(processador|ryzen|core i[3579]|core ultra|intel core)\b/i, true],
-  ['Memória e armazenamento', /\b(ssd|nvme|hd externo|mem[oó]ria ram|ddr[45]|pendrive|cart[aã]o de mem[oó]ria)\b/i, true],
-  ['Monitores', /\b(monitor)\b/i, true],
-  ['Periféricos', /\b(mouse|teclado|headset|fone gamer|mousepad|controle|joystick|gamepad|volante|webcam|microfone)\b/i, true],
-  ['PC e Notebook', /\b(notebook|pc gamer|computador|gabinete|fonte \d{3,4}w|placa[- ]m[aã]e|water ?cooler|air ?cooler)\b/i, true],
-  ['Cadeiras e mesas', /\b(cadeira gamer|mesa gamer|cadeira de escrit[oó]rio)\b/i, true],
-  ['Gift cards e assinaturas', /\b(gift ?card|cart[aã]o presente|game pass|ps plus|playstation plus|nintendo online|steam wallet)\b/i, true],
-  ['Celulares e tablets', /\b(smartphone|celular|iphone|galaxy|redmi|xiaomi|tablet|ipad)\b/i, false],
-  ['TVs e áudio', /\b(smart ?tv|televis[aã]o|soundbar|caixa de som|fone de ouvido|airpods|earbuds)\b/i, false],
-  ['Colecionáveis', /\b(funko|action figure|lego|miniatura|colecion[aá]vel)\b/i, true],
+  // [nome, regex, conta como "games, PC e hardware"]
+  ['Games', /\b(console|playstation|ps5|ps4|xbox|nintendo|switch 2|switch oled|steam deck|rog ally|legion go|jogo (para|de|ps|xbox|switch)|game pass|ps plus|playstation plus|controle (sem fio|dualsense|dualshock|xbox|pro)|dualsense|dualshock|joy-?con|gamepad|joystick|volante (gamer|logitech|thrustmaster)|headset gamer|cadeira gamer|m[ií]dia f[ií]sica|edi[cç][aã]o (deluxe|standard|gold|completa)|amiibo)\b/i, true],
+  ['Informática', /\b(notebook|pc gamer|computador|desktop|monitor|placa de v[ií]deo|rtx\s?\d{4}|gtx\s?\d{3,4}|radeon|rx\s?\d{4}|processador|ryzen|core i[3579]|core ultra|ssd|nvme|hd externo|hd interno|mem[oó]ria ram|ddr[45]|placa[- ]m[aã]e|gabinete|fonte \d{3,4}\s?w|water ?cooler|air ?cooler|mouse|teclado|mousepad|webcam|roteador|impressora|pendrive|cart[aã]o de mem[oó]ria|hub usb|mesa digitalizadora)\b/i, true],
+  ['Smartphones', /\b(smartphone|celular|iphone|galaxy [asmz]\d|redmi|poco|xiaomi \d|motorola (moto|edge)|moto g\d)\b/i, false],
+  ['TV e Video', /\b(smart ?tv|televis[aã]o|\btv\b \d{2}|qled|oled \d{2}|projetor|chromecast|fire tv|tv box|roku)\b/i, false],
+  ['Eletrônicos e Áudio', /\b(fone|headphone|earbuds?|airpods|caixa de som|soundbar|jbl|alexa|echo dot|tablet|ipad|kindle|smartwatch|rel[oó]gio inteligente|power ?bank|carregador|cabo usb|microfone)\b/i, false],
+  ['Câmeras e Acessórios', /\b(c[aâ]mera|gopro|lente|trip[eé]|ring light|drone)\b/i, false],
+  ['Software e Apps', /\b(software|antiv[ií]rus|office 365|microsoft 365|licen[cç]a|windows 1[01])\b/i, false],
+  ['Streaming e Assinaturas', /\b(netflix|spotify|disney\+?|prime video|max\b|hbo|assinatura|gift ?card|cart[aã]o presente|steam wallet)\b/i, false],
+  ['Eletrodomésticos', /\b(geladeira|refrigerador|fog[aã]o|micro-?ondas|lava-?lou[cç]as|m[aá]quina de lavar|lavadora|secadora|ar[- ]condicionado|freezer|cooktop|forno el[eé]trico|purificador de [aá]gua)\b/i, false],
+  ['Eletroportáteis', /\b(air ?fryer|fritadeira|liquidificador|cafeteira|batedeira|sanduicheira|mixer|ferro de passar|aspirador|ventilador|chaleira|panela el[eé]trica|processador de alimentos|torradeira)\b/i, false],
+  ['Utilidades Domésticas', /\b(panela|frigideira|faqueiro|talher|copo|garrafa t[eé]rmica|pote|organizador|toalha|len[cç]ol|travesseiro|edredom|aparelho de jantar|utens[ií]lio)\b/i, false],
+  ['Móveis e Decoração', /\b(sof[aá]|cama|colch[aã]o|guarda-?roupa|estante|rack|mesa de|cadeira de escrit[oó]rio|cadeira|poltrona|lumin[aá]ria|tapete|cortina|quadro decorativo)\b/i, false],
+  ['Ferramentas', /\b(furadeira|parafusadeira|esmerilhadeira|serra|chave de fenda|jogo de chaves|alicate|compressor|lavadora de alta press[aã]o|trena|nível a laser)\b/i, false],
+  ['Construção e Jardim', /\b(cimento|tinta|piso|torneira|chuveiro|mangueira|cortador de grama|jardim|ferramenta de jardim)\b/i, false],
+  ['Automotivo', /\b(pneu|automotivo|carro|moto\b|capacete|[oó]leo de motor|som automotivo|aspirador automotivo|calibrador)\b/i, false],
+  ['Brinquedos e Hobbies', /\b(brinquedo|lego|boneca|boneco|funko|action figure|quebra-?cabe[cç]a|jogo de tabuleiro|hot wheels|pel[uú]cia|miniatura|colecion[aá]vel)\b/i, true],
+  ['Bebê e Criança', /\b(fralda|beb[eê]|carrinho de beb[eê]|mamadeira|chupeta|infantil)\b/i, false],
+  ['Esportes e Fitness', /\b(bicicleta|esteira|halter|anilha|whey|creatina|suplemento|bola de futebol|t[eê]nis de corrida|academia|yoga)\b/i, false],
+  ['Moda Esportiva', /\b(t[eê]nis (nike|adidas|puma|olympikus|asics|mizuno)|camisa de time|chuteira|legging)\b/i, false],
+  ['Moda e Acessório', /\b(camiseta|camisa|cal[cç]a|bermuda|vestido|jaqueta|moletom|bon[eé]|mochila|bolsa|carteira|[oó]culos|t[eê]nis|sapato|sand[aá]lia|chinelo)\b/i, false],
+  ['Joias e Relógios', /\b(rel[oó]gio|anel|colar|brinco|pulseira|joia)\b/i, false],
+  ['Perfumes', /\b(perfume|eau de (parfum|toilette)|body splash|col[oô]nia)\b/i, false],
+  ['Perfumes e Beleza', /\b(maquiagem|batom|base l[ií]quida|r[ií]mel|shampoo|condicionador|hidratante|protetor solar|s[eé]rum|secador de cabelo|chapinha|barbeador)\b/i, false],
+  ['Saúde e Bem-estar', /\b(vitamina|term[oô]metro|medidor de press[aã]o|massageador|escova (de dentes )?el[eé]trica)\b/i, false],
+  ['Farmácia', /\b(medicamento|rem[eé]dio|dipirona|paracetamol|ibuprofeno|farm[aá]cia)\b/i, false],
+  ['Animais e Pet', /\b(ra[cç][aã]o|areia (higi[eê]nica|para gatos)|pet\b|cachorro|gato|coleira|arranhador)\b/i, false],
+  ['Alimentos e Bebidas', /\b(caf[eé]|chocolate|biscoito|cerveja|vinho|whisky|refrigerante|azeite|arroz|feij[aã]o|leite|c[aá]psula)\b/i, false],
+  ['Livros e Revistas', /\b(livro|box de livros|hq|mang[aá]|revista|ebook)\b/i, false],
+  ['Papelaria e Escritório', /\b(caderno|caneta|l[aá]pis|papel a4|agenda|mochila escolar|estojo)\b/i, false],
+  ['Instrumentos Musicais', /\b(viol[aã]o|guitarra|teclado musical|bateria eletr[oô]nica|ukulele|baixo el[eé]trico)\b/i, false],
+  ['Cursos e Aulas', /\b(curso|aula|mentoria|treinamento online)\b/i, false],
+  ['Passagem Aérea', /\b(passagem|voo|a[eé]reo|milhas)\b/i, false],
+  ['Viagem e Turismo', /\b(hotel|pousada|pacote de viagem|resort|hospedagem)\b/i, false],
+  ['Transporte e Mobilidade', /\b(patinete|bike el[eé]trica|scooter|uber|99pop)\b/i, false],
 ];
 
 export function categorize(title = '') {
@@ -107,7 +135,7 @@ export function categorize(title = '') {
   return { category: 'Outros', isGames: false };
 }
 
-export const CATEGORY_NAMES = CATEGORIES.map((c) => c[0]).concat('Outros');
+export const CATEGORY_NAMES = [...CATEGORIES.map((c) => c[0])].sort((x, y) => x.localeCompare(y, 'pt-BR')).concat('Outros');
 
 // Chave para reconhecer o mesmo produto sem link (loja + título normalizado)
 export function titleKey(store, title) {

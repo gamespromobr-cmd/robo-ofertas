@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, IMAGES_DIR, logEvent } from './db.js';
 import { getConfig } from './store.js';
-import { parseOfferText, parseCouponOnly, categorize, titleKey } from './parse.js';
+import { parseOfferText, parseCouponOnly, categorize, titleKey, CATEGORY_NAMES } from './parse.js';
 import {
   detectStore, expandUrl, isShortener, amazonAsin, mlItemId, shopeeIds, aliexpressId, awinDomains,
   configuredStores, isMlSocial, resolveMlSocial,
@@ -152,8 +152,9 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
   if (!text || text.length < 15) return null;
   const coupon = parseCouponOnly(text);
   if (coupon) {
-    db.prepare(`INSERT INTO coupons (created_at, store, code, description, source, source_name) VALUES (?, ?, ?, ?, 'grupo', ?)
-      ON CONFLICT(store, code) DO UPDATE SET created_at=excluded.created_at, active=1`).run(Date.now(), coupon.store, coupon.code, coupon.description, sourceName);
+    db.prepare(`INSERT INTO coupons (created_at, store, code, description, source, source_name, discount, max_discount, min_value) VALUES (?, ?, ?, ?, 'grupo', ?, ?, ?, ?)
+      ON CONFLICT(store, code) DO UPDATE SET created_at=excluded.created_at, active=1`).run(Date.now(), coupon.store, coupon.code, coupon.description, sourceName,
+      coupon.discount, coupon.maxDiscount, coupon.minValue);
   }
   const p = parseOfferText(text);
   if (!p?.title || (!p.price && !p.urls.length)) return null;
@@ -235,4 +236,15 @@ export function listFeed(q = {}) {
   const rows = db.prepare(`SELECT * FROM offers WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, limit, offset);
   const total = db.prepare(`SELECT COUNT(*) n FROM offers WHERE ${where.join(' AND ')}`).get(...args).n;
   return { total, rows: rows.map((r) => ({ ...r, history: priceHistory(r.product_key, 60).slice(-20) })) };
+}
+
+// Reclassifica ofertas com categorias que não existem mais (ex.: depois de trocar a lista)
+export function recategorizeOld() {
+  const valid = new Set(CATEGORY_NAMES);
+  const rows = db.prepare('SELECT id, title, category FROM offers').all().filter((r) => !valid.has(r.category));
+  for (const r of rows) {
+    const { category, isGames } = categorize(r.title || '');
+    db.prepare('UPDATE offers SET category = ?, is_games = ? WHERE id = ?').run(category, isGames ? 1 : 0, r.id);
+  }
+  return rows.length;
 }

@@ -81,8 +81,35 @@ CREATE TABLE IF NOT EXISTS log (
 );
 `);
 
+// ---- Migrações (colunas novas em bancos já existentes) ----
+function addColumn(table, col, def) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+addColumn('templates', 'kind', "TEXT DEFAULT 'texto'");
+addColumn('coupons', 'discount', 'TEXT');
+addColumn('coupons', 'max_discount', 'TEXT');
+addColumn('coupons', 'min_value', 'TEXT');
+addColumn('offers', 'curation', 'TEXT'); // pendente | aprovada | descartada (fila de curadoria)
+addColumn('offers', 'curation_automation', 'INTEGER');
+db.exec(`
+CREATE TABLE IF NOT EXISTS cta_lists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ctas (id INTEGER PRIMARY KEY AUTOINCREMENT, list_id INTEGER, text TEXT NOT NULL, store TEXT);
+`);
+if (!db.prepare("SELECT 1 FROM templates WHERE kind = 'cupom' LIMIT 1").get()) {
+  db.prepare("INSERT INTO templates (name, body, kind, is_default) VALUES (?, ?, 'cupom', 1)").run('Cupom padrão', [
+    '*🎟️ Novo cupom {loja}* 🔥',
+    '',
+    '💸 *{desconto}* [se desconto_maximo](limitado a {desconto_maximo})[fim]',
+    '[se valor_minimo]_Válido para compras a partir de *{valor_minimo}*_[fim]',
+    '🏷️ Código: ```{codigo}```',
+    '👉 Resgate aqui: {link}',
+    '{descricao}',
+  ].join('\n'));
+}
+
 // Template padrão (parecido com o formato do grupo de referência)
-if (!db.prepare('SELECT 1 FROM templates LIMIT 1').get()) {
+if (!db.prepare("SELECT 1 FROM templates WHERE kind = 'texto' LIMIT 1").get()) {
   db.prepare('INSERT INTO templates (name, body, is_default) VALUES (?, ?, 1)').run(
     'Padrão Games Promo',
     [

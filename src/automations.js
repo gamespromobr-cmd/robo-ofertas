@@ -20,6 +20,8 @@ export const DEFAULT_AUTOMATION = {
   window: { enabled: true, from: 8, to: 23 },
   templateId: null,
   site: false,              // publicar também no site
+  mode: 'publicar',         // publicar | curadoria (fica esperando aprovação)
+  art: 'padrao',            // padrao (segue Templates → Imagem) | foto | arte
 };
 
 const BADGE_RANK = { imperdivel: 3, excelente: 2, bom: 1 };
@@ -82,7 +84,8 @@ export class AutomationRunner {
         const inside = from <= to ? h >= from && h <= to : h >= from || h <= to;
         if (!inside) continue;
       }
-      if (a.last_post_at && Date.now() - a.last_post_at < Number(c.intervalMin || 10) * 60000) continue;
+      const curadoria = c.mode === 'curadoria';
+      if (!curadoria && a.last_post_at && Date.now() - a.last_post_at < Number(c.intervalMin || 10) * 60000) continue;
 
       const rows = db.prepare("SELECT * FROM offers WHERE status = 'ok' AND created_at > ? ORDER BY created_at DESC LIMIT 300")
         .all(Date.now() - Number(c.maxAgeMin || 90) * 60000);
@@ -91,9 +94,18 @@ export class AutomationRunner {
       const candidates = rows.filter((o) => !matchesRules(o, c) && !posted.has(o.product_key || `id:${o.id}`))
         .sort((x, y) => (BADGE_RANK[y.badge] || 0) - (BADGE_RANK[x.badge] || 0) || (y.discount || 0) - (x.discount || 0) || y.created_at - x.created_at);
 
+      if (curadoria) {
+        for (const o of candidates.slice(0, 30)) {
+          db.prepare("UPDATE offers SET curation = 'pendente', curation_automation = ? WHERE id = ? AND curation IS NULL").run(a.id, o.id);
+          db.prepare('INSERT INTO automation_posts (automation_id, offer_id, product_key, at) VALUES (?, ?, ?, ?)').run(a.id, o.id, o.product_key || `id:${o.id}`, Date.now());
+        }
+        db.prepare('UPDATE automations SET last_run_at = ? WHERE id = ?').run(Date.now(), a.id);
+        continue;
+      }
+      const art = c.art === 'arte' ? true : c.art === 'foto' ? false : undefined;
       for (const o of candidates.slice(0, 3)) {
         try {
-          const r = await publishOffer(o.id, { targets: c.targets, templateId: c.templateId, origin: `auto:${a.id}`, site: !!c.site });
+          const r = await publishOffer(o.id, { targets: c.targets, templateId: c.templateId, origin: `auto:${a.id}`, site: !!c.site, art });
           db.prepare('INSERT INTO automation_posts (automation_id, offer_id, product_key, at) VALUES (?, ?, ?, ?)').run(a.id, o.id, o.product_key || `id:${o.id}`, Date.now());
           if (r.queued) {
             db.prepare('UPDATE automations SET last_post_at = ?, last_run_at = ? WHERE id = ?').run(Date.now(), Date.now(), a.id);
@@ -109,4 +121,29 @@ export class AutomationRunner {
       db.prepare('UPDATE automations SET last_run_at = ? WHERE id = ?').run(Date.now(), a.id);
     }
   }
+}
+
+// Curadoria: aprovar (publica com as regras do divulgador que separou) ou descartar
+export async function decideCuration(ids, approve) {
+  const results = [];
+  for (const id of ids) {
+    const o = db.prepare('SELECT * FROM offers WHERE id = ?').get(id);
+    if (!o) continue;
+    if (!approve) {
+      db.prepare("UPDATE offers SET curation = 'descartada' WHERE id = ?").run(id);
+      results.push({ id, ok: true });
+      continue;
+    }
+    const a = listAutomations().find((x) => x.id === o.curation_automation);
+    try {
+      const c = a?.config || DEFAULT_AUTOMATION;
+      const art = c.art === 'arte' ? true : c.art === 'foto' ? false : undefined;
+      const r = await publishOffer(id, { targets: c.targets, templateId: c.templateId, origin: `curadoria:${a?.id || ''}`, site: !!c.site, art });
+      db.prepare("UPDATE offers SET curation = 'aprovada' WHERE id = ?").run(id);
+      results.push({ id, ok: true, queued: r.queued });
+    } catch (e) {
+      results.push({ id, error: e.message });
+    }
+  }
+  return results;
 }

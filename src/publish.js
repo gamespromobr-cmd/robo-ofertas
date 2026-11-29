@@ -6,6 +6,8 @@ import { db, IMAGES_DIR, logEvent } from './db.js';
 import { getConfig } from './store.js';
 import { convertLink, awinDomains } from './links.js';
 import { publishToWordpress } from './wp.js';
+import { artFileFor } from './art.js';
+import { alert } from './alerts.js';
 
 const STORE_LABEL = {
   mercadolivre: 'Mercado Livre', amazon: 'Amazon', shopee: 'Shopee', aliexpress: 'AliExpress', magalu: 'Magalu',
@@ -20,7 +22,13 @@ export async function ensureAffiliate(offer) {
   if (!offer.product_url) throw new Error('oferta sem link do produto: cole o link para publicar');
   const cfg = getConfig();
   const awinMap = offer.store === 'awin' ? await awinDomains(cfg.credentials.awin) : undefined;
-  const r = await convertLink(offer.product_url, cfg.credentials, { awinMap });
+  let r;
+  try {
+    r = await convertLink(offer.product_url, cfg.credentials, { awinMap });
+  } catch (e) {
+    if (/sess[aã]o do Mercado Livre expirada/.test(e.message)) alert('ml', 'A sessão do Mercado Livre expirou. Cole o cookie de novo em Programas de Afiliado.');
+    throw e;
+  }
   if (!r.url) throw new Error(`não consegui gerar o link de afiliado (${r.store || 'loja desconhecida'})`);
   db.prepare('UPDATE offers SET affiliate_url = ?, product_key = COALESCE(product_key, ?) WHERE id = ?').run(r.url, r.productKey || null, offer.id);
   return r.url;
@@ -56,6 +64,11 @@ export function renderTemplate(body, offer, link) {
   const cfg = getConfig();
   const disc = offer.discount || (offer.old_price && offer.price ? Math.round((1 - offer.price / offer.old_price) * 100) : null);
   const badgeCta = { imperdivel: '🚨 *MENOR PREÇO JÁ VISTO!*', excelente: '🔥 *BAIXOU MUITO!*', bom: '⬇️ *Baixou!*' };
+  const c = cfg.cta || {};
+  let cta = '';
+  if (c.source === 'manual' || c.source === 'manual_selo') cta = pickCta(offer.store);
+  if (!cta && c.source !== 'manual') cta = badgeCta[offer.badge] || cfg.profile.defaultCta || '';
+  if (cta && c.upper) cta = cta.toUpperCase();
   const vars = {
     produto: offer.title || '',
     loja: storeLabel(offer.store),
@@ -67,9 +80,15 @@ export function renderTemplate(body, offer, link) {
     parcelamento: offer.installments || '',
     frete: offer.free_shipping ? 'Frete grátis' : '',
     link: link || '',
-    cta: badgeCta[offer.badge] || (cfg.profile.defaultCta || ''),
+    cta,
     categoria: offer.category || '',
   };
+  return fillTemplate(body, vars);
+}
+
+// Preenche {variáveis}, trata [se variavel]...[fim] e some com linhas cujas variáveis ficaram vazias
+export function fillTemplate(body, vars) {
+  body = body.replace(/\[se (\w+)\]([\s\S]*?)\[fim\]/g, (m, v, inner) => (vars[v] ? inner : ''));
   const lines = body.split('\n').map((line) => {
     const used = [...line.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
     if (used.length && used.every((v) => !vars[v])) return null; // linha com variável vazia some
@@ -78,18 +97,35 @@ export function renderTemplate(body, offer, link) {
   return lines.filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export function getTemplate(id, store) {
+export function getTemplate(id, store, kind = 'texto') {
   if (id) {
     const t = db.prepare('SELECT * FROM templates WHERE id = ?').get(id);
     if (t) return t;
   }
-  return db.prepare('SELECT * FROM templates WHERE store = ? ORDER BY is_default DESC LIMIT 1').get(store || '') ||
-    db.prepare('SELECT * FROM templates WHERE is_default = 1 LIMIT 1').get() ||
-    db.prepare('SELECT * FROM templates LIMIT 1').get();
+  return db.prepare("SELECT * FROM templates WHERE kind = ? AND store = ? ORDER BY is_default DESC LIMIT 1").get(kind, store || '') ||
+    db.prepare("SELECT * FROM templates WHERE kind = ? AND is_default = 1 LIMIT 1").get(kind) ||
+    db.prepare("SELECT * FROM templates WHERE kind = ? LIMIT 1").get(kind);
+}
+
+// CTA manual: sorteia uma frase das listas (da loja da oferta ou de todas as lojas)
+export function pickCta(store) {
+  const rows = db.prepare('SELECT text FROM ctas WHERE store IS NULL OR store = ? OR store = ?').all(store || '', '');
+  if (!rows.length) return '';
+  return rows[Math.floor(Math.random() * rows.length)].text;
+}
+
+// Template de cupom
+export function renderCoupon(coupon, templateId) {
+  const t = getTemplate(templateId, coupon.store, 'cupom');
+  const vars = {
+    loja: storeLabel(coupon.store), codigo: coupon.code || '', desconto: coupon.discount || '', desconto_maximo: coupon.max_discount || '',
+    valor_minimo: coupon.min_value || '', link: coupon.link || '', descricao: coupon.description || '',
+  };
+  return fillTemplate(t?.body || '{codigo}', vars);
 }
 
 // ---------------- Publicar uma oferta ----------------
-export async function publishOffer(offerId, { targets = [], templateId, at, origin = 'manual', site = false, textOverride } = {}) {
+export async function publishOffer(offerId, { targets = [], templateId, at, origin = 'manual', site = false, textOverride, art } = {}) {
   const offer = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
   if (!offer) throw new Error('oferta não encontrada');
   if (!targets.length && !site) throw new Error('escolha pelo menos um grupo (ou o site)');
@@ -97,6 +133,19 @@ export async function publishOffer(offerId, { targets = [], templateId, at, orig
   const fresh = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
   const link = publicLink(aff, fresh);
   const text = textOverride || renderTemplate(getTemplate(templateId, fresh.store).body, fresh, link);
+  const imgCfg = getConfig().images || {};
+  let imagePath = fresh.image_path;
+  let imageUrl = fresh.image_url;
+  const wantArt = art !== undefined ? art : imgCfg.mode === 'arte';
+  if (wantArt) {
+    try {
+      imagePath = await artFileFor(fresh, { template: (typeof art === 'string' && art) || imgCfg.template || 'noite', format: 'whatsapp', watermark: !!imgCfg.watermark });
+      imageUrl = null;
+    } catch (e) {
+      logEvent('arte', 'falha ao gerar arte', { offerId, error: e.message });
+    }
+  }
+  const preview = imgCfg.linkPreview !== false;
   const when = at ? Number(at) : Date.now();
   let queued = 0;
   let skipped = 0;
@@ -111,7 +160,7 @@ export async function publishOffer(offerId, { targets = [], templateId, at, orig
     }
     db.prepare(`INSERT INTO queue (created_at, scheduled_at, offer_id, target_jid, text, image_path, image_url, link_preview, origin)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(Date.now(), when, offerId, jid, text, fresh.image_path, fresh.image_url, fresh.image_path || fresh.image_url ? 0 : 1, origin);
+      .run(Date.now(), when, offerId, jid, text, imagePath, imageUrl, !imagePath && !imageUrl && preview ? 1 : 0, origin);
     queued++;
   }
   let siteResult = null;
@@ -169,7 +218,10 @@ export class QueueWorker {
       db.prepare("UPDATE queue SET status='enviada', sent_at=?, attempts=attempts+1 WHERE id=?").run(Date.now(), item.id);
     } catch (e) {
       const attempts = item.attempts + 1;
-      if (attempts >= 3) db.prepare("UPDATE queue SET status='falha', attempts=?, last_error=? WHERE id=?").run(attempts, e.message, item.id);
+      if (attempts >= 3) {
+        db.prepare("UPDATE queue SET status='falha', attempts=?, last_error=? WHERE id=?").run(attempts, e.message, item.id);
+        alert('fila', `Um envio falhou 3 vezes: ${e.message}`);
+      }
       else db.prepare("UPDATE queue SET status='pendente', attempts=?, last_error=?, scheduled_at=? WHERE id=?").run(attempts, e.message, Date.now() + 2 * 60000, item.id);
     } finally {
       const { minDelaySec = 4, maxDelaySec = 9 } = getConfig().sending || {};

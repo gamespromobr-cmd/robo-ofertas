@@ -13,6 +13,11 @@ import { publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, s
 import { listAutomations, saveAutomation, previewAutomation, DEFAULT_AUTOMATION } from './automations.js';
 import { fetchProductInfo, searchShopee } from './search.js';
 import { CATEGORY_NAMES } from './parse.js';
+import { DATA_DIR } from './store.js';
+import { renderArt, ART_TEMPLATES } from './art.js';
+import { decideCuration } from './automations.js';
+import { renderCoupon } from './publish.js';
+import { vitrineRouter } from './vitrine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -20,9 +25,25 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const brl = (n) => (n == null ? '' : 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
 export function createServer({ wa }) {
+  const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
+  const readAuth = () => { try { return JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8')); } catch { return null; } };
   const PASSWORD = process.env.ADMIN_PASSWORD;
-  if (!PASSWORD || PASSWORD.length < 8) throw new Error('Defina ADMIN_PASSWORD (mínimo 8 caracteres)');
-  const SECRET = crypto.createHash('sha256').update('robo-ofertas:' + PASSWORD).digest();
+  if (!readAuth() && (!PASSWORD || PASSWORD.length < 8)) throw new Error('Defina ADMIN_PASSWORD (mínimo 8 caracteres)');
+  let SECRET;
+  const refreshSecret = () => {
+    const a = readAuth();
+    SECRET = crypto.createHash('sha256').update('robo-ofertas:' + (a ? a.hash : PASSWORD)).digest();
+  };
+  refreshSecret();
+  const checkPassword = (pw) => {
+    if (typeof pw !== 'string') return false;
+    const a = readAuth();
+    if (a) {
+      const h = crypto.scryptSync(pw, Buffer.from(a.salt, 'hex'), 32);
+      return crypto.timingSafeEqual(h, Buffer.from(a.hash, 'hex'));
+    }
+    return pw.length === PASSWORD.length && crypto.timingSafeEqual(Buffer.from(pw), Buffer.from(PASSWORD));
+  };
   const BASE = (process.env.BASE_PATH || '').replace(/\/$/, '');
 
   const sign = (v) => v + '.' + crypto.createHmac('sha256', SECRET).update(v).digest('base64url');
@@ -54,6 +75,10 @@ export function createServer({ wa }) {
     res.redirect(302, l.url);
   });
 
+  const VITRINE = (process.env.VITRINE_PATH || '/vitrine').replace(/\/$/, '');
+  app.use((req, res, next) => (req.path === VITRINE ? res.redirect(VITRINE + '/') : next()));
+  app.use(VITRINE, vitrineRouter(VITRINE));
+
   const r = express.Router();
   r.use(express.json({ limit: '8mb' }));
   r.use(express.urlencoded({ extended: false }));
@@ -70,8 +95,7 @@ export function createServer({ wa }) {
     const a = attempts.get(req.ip) || { n: 0, at: Date.now() };
     if (Date.now() - a.at > 15 * 60000) Object.assign(a, { n: 0, at: Date.now() });
     if (a.n >= 10) return res.status(429).send('Muitas tentativas. Espere 15 minutos.');
-    const ok = typeof req.body.password === 'string' && req.body.password.length === PASSWORD.length &&
-      crypto.timingSafeEqual(Buffer.from(req.body.password), Buffer.from(PASSWORD));
+    const ok = checkPassword(req.body.password);
     if (!ok) {
       a.n++;
       attempts.set(req.ip, a);
@@ -185,10 +209,11 @@ export function createServer({ wa }) {
   // Publicar
   r.post('/api/publish', h(async (req) => {
     const { offerIds = [], targets = [], templateId, at, site } = req.body;
+    const art = req.body.art === 'arte' ? (req.body.artTemplate || true) : req.body.art === 'foto' ? false : undefined;
     const results = [];
     for (const id of offerIds) {
       try {
-        results.push({ id, ...(await publishOffer(Number(id), { targets, templateId, at, site, origin: 'manual', textOverride: offerIds.length === 1 ? req.body.text : undefined })) });
+        results.push({ id, ...(await publishOffer(Number(id), { targets, templateId, at, site, art, origin: 'manual', textOverride: offerIds.length === 1 ? req.body.text : undefined })) });
       } catch (e) {
         results.push({ id, error: e.message });
       }
@@ -251,16 +276,18 @@ export function createServer({ wa }) {
   }))));
 
   // Templates
-  r.get('/api/templates', h(() => db.prepare('SELECT * FROM templates ORDER BY is_default DESC, id').all()));
+  r.get('/api/templates', h((req) => db.prepare('SELECT * FROM templates WHERE kind = ? ORDER BY is_default DESC, id').all(req.query.kind || 'texto')));
   r.post('/api/templates', h((req) => {
     const { id, name, body, store, is_default } = req.body;
-    if (is_default) db.prepare('UPDATE templates SET is_default = 0').run();
+    const kind = req.body.kind || 'texto';
+    if (is_default) db.prepare('UPDATE templates SET is_default = 0 WHERE kind = ?').run(kind);
     if (id) db.prepare('UPDATE templates SET name=?, body=?, store=?, is_default=? WHERE id=?').run(name, body, store || null, is_default ? 1 : 0, id);
-    else db.prepare('INSERT INTO templates (name, body, store, is_default) VALUES (?, ?, ?, ?)').run(name, body, store || null, is_default ? 1 : 0);
-    return db.prepare('SELECT * FROM templates ORDER BY is_default DESC, id').all();
+    else db.prepare('INSERT INTO templates (name, body, store, is_default, kind) VALUES (?, ?, ?, ?, ?)').run(name, body, store || null, is_default ? 1 : 0, kind);
+    return db.prepare('SELECT * FROM templates WHERE kind = ? ORDER BY is_default DESC, id').all(kind);
   }));
   r.delete('/api/templates/:id', h((req) => {
-    const n = db.prepare('SELECT COUNT(*) n FROM templates').get().n;
+    const t = db.prepare('SELECT kind FROM templates WHERE id = ?').get(req.params.id);
+    const n = db.prepare('SELECT COUNT(*) n FROM templates WHERE kind = ?').get(t?.kind || 'texto').n;
     if (n <= 1) throw new Error('precisa sobrar pelo menos um template');
     db.prepare('DELETE FROM templates WHERE id = ?').run(req.params.id);
     return { ok: true };
@@ -269,9 +296,9 @@ export function createServer({ wa }) {
   // Cupons
   r.get('/api/coupons', h(() => db.prepare('SELECT * FROM coupons ORDER BY active DESC, created_at DESC LIMIT 200').all()));
   r.post('/api/coupons', h((req) => {
-    const { id, store, code, description, link, active } = req.body;
-    if (id) db.prepare('UPDATE coupons SET store=?, code=?, description=?, link=?, active=? WHERE id=?').run(store, code, description, link, active ? 1 : 0, id);
-    else db.prepare('INSERT INTO coupons (created_at, store, code, description, link, source) VALUES (?, ?, ?, ?, ?, ?)').run(Date.now(), store, String(code).toUpperCase(), description, link, 'manual');
+    const { id, store, code, description, link, active, discount, max_discount, min_value } = req.body;
+    if (id) db.prepare('UPDATE coupons SET store=?, code=?, description=?, link=?, active=?, discount=?, max_discount=?, min_value=? WHERE id=?').run(store, code, description, link, active ? 1 : 0, discount || null, max_discount || null, min_value || null, id);
+    else db.prepare('INSERT INTO coupons (created_at, store, code, description, link, source, discount, max_discount, min_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(Date.now(), store, String(code).toUpperCase(), description, link, 'manual', discount || null, max_discount || null, min_value || null);
     return { ok: true };
   }));
   r.delete('/api/coupons/:id', h((req) => { db.prepare('DELETE FROM coupons WHERE id = ?').run(req.params.id); return { ok: true }; }));
@@ -307,6 +334,61 @@ export function createServer({ wa }) {
   r.post('/api/automations', h((req) => ({ id: saveAutomation(req.body) })));
   r.delete('/api/automations/:id', h((req) => { db.prepare('DELETE FROM automations WHERE id = ?').run(req.params.id); return { ok: true }; }));
   r.post('/api/automations/preview', h((req) => previewAutomation(req.body.config || {}, 15)));
+
+  // Segurança: trocar a senha do painel
+  r.post('/api/security/password', h((req) => {
+    const { current, next } = req.body;
+    if (!checkPassword(current)) throw new Error('senha atual errada');
+    if (!next || String(next).length < 10) throw new Error('a senha nova precisa de pelo menos 10 caracteres');
+    const salt = crypto.randomBytes(16);
+    fs.writeFileSync(AUTH_FILE, JSON.stringify({ salt: salt.toString('hex'), hash: crypto.scryptSync(String(next), salt, 32).toString('hex'), at: Date.now() }), { mode: 0o600 });
+    refreshSecret();
+    return { ok: true };
+  }));
+
+  // CTAs manuais
+  r.get('/api/ctas', h(() => ({
+    lists: db.prepare('SELECT * FROM cta_lists ORDER BY id').all(),
+    ctas: db.prepare('SELECT c.*, l.name list FROM ctas c LEFT JOIN cta_lists l ON l.id = c.list_id ORDER BY c.id DESC').all(),
+  })));
+  r.post('/api/cta-lists', h((req) => ({ id: db.prepare('INSERT INTO cta_lists (name) VALUES (?)').run(String(req.body.name || 'Lista')).lastInsertRowid })));
+  r.delete('/api/cta-lists/:id', h((req) => {
+    db.prepare('DELETE FROM ctas WHERE list_id = ?').run(req.params.id);
+    db.prepare('DELETE FROM cta_lists WHERE id = ?').run(req.params.id);
+    return { ok: true };
+  }));
+  r.post('/api/ctas', h((req) => {
+    const lines = String(req.body.text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    for (const l of lines) db.prepare('INSERT INTO ctas (list_id, text, store) VALUES (?, ?, ?)').run(req.body.listId || null, l, req.body.store || null);
+    return { added: lines.length };
+  }));
+  r.delete('/api/ctas/:id', h((req) => { db.prepare('DELETE FROM ctas WHERE id = ?').run(req.params.id); return { ok: true }; }));
+
+  // Prévia das artes (templates de imagem)
+  r.get('/api/art/templates', h(() => Object.entries(ART_TEMPLATES).map(([k, t]) => ({ key: k, name: t.name }))));
+  r.get('/api/art/preview', async (req, res) => {
+    try {
+      let o = req.query.offerId ? db.prepare('SELECT * FROM offers WHERE id = ?').get(req.query.offerId) : null;
+      if (!o) o = db.prepare("SELECT * FROM offers WHERE (image_path IS NOT NULL OR image_url IS NOT NULL) AND price IS NOT NULL ORDER BY created_at DESC LIMIT 1").get();
+      if (!o) o = { id: 0, title: 'Controle Sem Fio DualSense Branco para PlayStation 5', price: 379.9, old_price: 499.9, coupon: 'GAMER10', installments: 'Em até 10x sem juros', badge: 'imperdivel' };
+      const cfg = getConfig();
+      const buf = await renderArt(o, { template: req.query.template || 'noite', format: req.query.format || 'whatsapp', watermark: req.query.watermark ? req.query.watermark === '1' : !!cfg.images?.watermark });
+      res.type('png').set('cache-control', 'no-store').send(buf);
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
+  // Curadoria
+  r.get('/api/curation', h(() => db.prepare("SELECT * FROM offers WHERE curation = 'pendente' ORDER BY created_at DESC LIMIT 200").all()));
+  r.post('/api/curation', h(async (req) => decideCuration((req.body.ids || []).map(Number), !!req.body.approve)));
+
+  // Texto pronto de um cupom (template de cupom)
+  r.get('/api/coupons/:id/text', h((req) => {
+    const c = db.prepare('SELECT * FROM coupons WHERE id = ?').get(req.params.id);
+    if (!c) throw new Error('cupom não encontrado');
+    return { text: renderCoupon(c, req.query.templateId) };
+  }));
 
   // Links curtos
   r.get('/api/links', h(() => db.prepare('SELECT * FROM short_links ORDER BY created_at DESC LIMIT 200').all()));
