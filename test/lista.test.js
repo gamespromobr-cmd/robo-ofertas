@@ -93,3 +93,16 @@ test('Feed filtra várias categorias e lojas de uma vez', () => {
   const r = feed.listFeed({ hours: 24, category: 'Games,Outros', store: 'amazon,kabum,aliexpress' });
   assert.ok(r.rows.every((o) => ['Games', 'Outros'].includes(o.category) && ['amazon', 'kabum', 'aliexpress'].includes(o.store)));
 });
+
+test('Mercado Livre: link longo com a etiqueta do link de exemplo (não vence)', async () => {
+  const { convertMercadoLivre } = await import('../src/links.js');
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (u) => {
+    if (String(u).includes('meli.la/EXEMPLO')) return new Response('', { status: 301, headers: { location: 'https://www.mercadolivre.com.br/p/MLB1?matt_word=gamespromo&matt_tool=123456&forceInApp=true' } });
+    throw new Error('não devia chamar ' + u);
+  };
+  try {
+    const r = await convertMercadoLivre('https://produto.mercadolivre.com.br/MLB-999-controle-_JM?x=1#pos', { mode: 'longo', sampleLink: 'https://meli.la/EXEMPLO' });
+    assert.equal(r.url, 'https://produto.mercadolivre.com.br/MLB-999-controle-_JM?matt_word=gamespromo&matt_tool=123456');
+  } finally { globalThis.fetch = orig; }
+});

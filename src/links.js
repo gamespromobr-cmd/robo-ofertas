@@ -319,7 +319,63 @@ async function mlCsrf(productUrl, cookie) {
   return token;
 }
 
+// ---- Link longo do ML (não vence): o link do produto + a sua identificação de afiliado (parâmetros matt_*).
+// A identificação sai de UM link seu (meli.la) gerado no Gerador de Links do ML: o robô abre e lê os parâmetros.
+const mlParamsCache = new Map();
+export async function mlLongParams(cred) {
+  const sample = String(cred.sampleLink || '').trim();
+  if (!sample) throw new Error('cole um link seu do Gerador de Links do Mercado Livre (meli.la) em Programas de Afiliado');
+  if (mlParamsCache.has(sample)) return mlParamsCache.get(sample);
+  const grab = (u) => {
+    try {
+      const p = new URL(u).searchParams;
+      const out = {};
+      for (const [k, v] of p) if (/^matt_/i.test(k)) out[k] = v;
+      return out.matt_word || out.matt_tool ? out : null;
+    } catch { return null; }
+  };
+  let params = grab(sample);
+  let current = /^https?:/.test(sample) ? sample : 'https://' + sample;
+  for (let i = 0; i < 8 && !params; i++) {
+    const res = await fetch(current, { redirect: 'manual', headers: { 'user-agent': UA, 'accept-language': 'pt-BR' }, signal: AbortSignal.timeout(12000) });
+    const loc = res.headers.get('location');
+    if (!(res.status >= 300 && res.status < 400 && loc)) break;
+    current = new URL(loc, current).toString();
+    params = grab(current);
+  }
+  if (!params) throw new Error('não achei a sua etiqueta (matt_word) nesse link do Mercado Livre; gere um link novo no Gerador de Links e cole de novo');
+  mlParamsCache.set(sample, params);
+  return params;
+}
+export async function mlLongLink(productUrl, cred) {
+  const params = await mlLongParams(cred);
+  const u = new URL(cleanMlUrl(productUrl));
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  return u.toString();
+}
+
 export async function convertMercadoLivre(finalUrl, cred) {
+  const mode = cred.mode || (cred.cookie ? 'oficial' : 'longo');
+  if (mode === 'longo') {
+    let url = finalUrl;
+    if (isMlSocial(url)) url = await resolveMlSocial(url);
+    url = cleanMlUrl(url);
+    return { url: await mlLongLink(url, cred), productKey: `ml:${mlItemId(url) || url}`, productUrl: url };
+  }
+  try {
+    return await convertMercadoLivreOficial(finalUrl, cred);
+  } catch (e) {
+    // Sessão expirou: se tiver o link de exemplo, segue com o link longo (não vence) em vez de parar
+    if (/sess[aã]o do Mercado Livre/.test(e.message) && cred.sampleLink) {
+      const url = cleanMlUrl(isMlSocial(finalUrl) ? await resolveMlSocial(finalUrl) : finalUrl);
+      const r = { url: await mlLongLink(url, cred), productKey: `ml:${mlItemId(url) || url}`, productUrl: url, warning: e.message };
+      return r;
+    }
+    throw e;
+  }
+}
+
+async function convertMercadoLivreOficial(finalUrl, cred) {
   const cookie = normalizeCookie(cred.cookie);
   if (!cookie) throw new Error('sessão do Mercado Livre não cadastrada');
   let url = finalUrl;
@@ -400,7 +456,7 @@ export function configuredStores(credentials) {
   const c = credentials;
   return Object.keys(STORES).filter((s) => {
     if (s === 'amazon') return !!c.amazon?.tag;
-    if (s === 'mercadolivre') return !!c.mercadolivre?.cookie;
+    if (s === 'mercadolivre') return !!(c.mercadolivre?.cookie || c.mercadolivre?.sampleLink);
     if (s === 'shopee') return !!(c.shopee?.appId && c.shopee?.secret);
     if (s === 'aliexpress') return !!(c.aliexpress?.appKey && c.aliexpress?.appSecret && c.aliexpress?.trackingId);
     if (s === 'awin') return !!((c.awin?.publisherId && c.awin?.token));

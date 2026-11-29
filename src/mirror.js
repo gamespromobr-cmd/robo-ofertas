@@ -6,6 +6,7 @@ import {
 } from './text.js';
 import { convertLink, awinDomains, detectStore, isShortener } from './links.js';
 import { fetchProductInfo } from './search.js';
+import { publicLink } from './publish.js';
 
 export const DEFAULT_MIRROR = {
   id: '',
@@ -64,7 +65,8 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
     try {
       const r = await convertLink(u.url, cfg.credentials, { enabledStores: m.stores, awinMap });
       if (r.store && !r.skipped && r.url) {
-        let finalLink = r.url;
+        // Link já curto da loja (meli.la, link.amazon...) vai como está; link longo sai curto pelo seu domínio
+        let finalLink = isShortener(r.url) ? r.url : publicLink(r.url, { store: r.store, id: null, title: null });
         if ((m.offerPage || []).includes(r.store) && cfg.profile.offerPageBase) {
           const id = crypto.randomBytes(5).toString('base64url');
           saveOffer(id, { url: r.url, store: r.store, text: stripUrls(text), price: parsePrice(text) });
