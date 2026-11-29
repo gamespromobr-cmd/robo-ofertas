@@ -5,6 +5,7 @@ import {
   extractUrls, hasBlockedWord, passesPriceFilter, handleMentions, applyReplacements, tidy, parsePrice,
 } from './text.js';
 import { convertLink, awinDomains, detectStore, isShortener } from './links.js';
+import { fetchProductInfo } from './search.js';
 
 export const DEFAULT_MIRROR = {
   id: '',
@@ -16,7 +17,8 @@ export const DEFAULT_MIRROR = {
   onlyStoreLinks: true,
   intervalMin: 0, // esperar entre ofertas da mesma origem
   window: { enabled: false, from: 8, to: 23 },
-  media: 'original', // 'original' | 'text' | 'always'
+  media: 'original', // 'original' | 'text'
+  storePhoto: true, // post sem foto → usa a foto da página da loja
   linkPreview: false,
   noRepeatPhoto: true,
   noRepeatProduct: true,
@@ -97,7 +99,7 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   out = tidy(out);
   if (m.footer?.trim()) out += '\n\n' + m.footer.trim();
   log.links = links;
-  return { ok: true, text: out, productKeys, links };
+  return { ok: true, text: out, productKeys, links, storeUrls: links.map((l) => l.from) };
 }
 
 function stripUrls(text) {
@@ -178,6 +180,17 @@ export class Mirrorer {
       } catch (e) {
         console.error('[mirror] falha ao baixar mídia:', e.message);
       }
+    }
+    // Post sem foto: busca a foto na página da loja (a prévia de link do WhatsApp costuma vir sem imagem)
+    if (!media && m.media !== 'text' && m.storePhoto !== false && built.storeUrls?.length) {
+      try {
+        const info = await fetchProductInfo(built.storeUrls[0]);
+        if (info?.image && /^https?:/.test(info.image) && !/logo|sprite|nav-|prime/i.test(info.image)) {
+          const r = await fetch(info.image, { signal: AbortSignal.timeout(15000) });
+          const buf = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+          if (buf && buf.length > 3000) media = { type: 'image', buffer: buf };
+        }
+      } catch { /* sem foto da loja: vai só o texto */ }
     }
 
     const sentTo = [];

@@ -500,6 +500,7 @@ function mirrorEditor() {
    <h3>3. Lojas</h3>${chips('mi-stores', storeOpts().filter(([k]) => S.state.configured.includes(k)), m.stores)}
    <label class="inline"><input type="checkbox" id="mi-only" ${m.onlyStoreLinks ? 'checked' : ''}> Postar só ofertas dessas lojas</label>
    <h3>4. Formato</h3>${chips('mi-media', [['original', 'Igual ao post (com foto)'], ['text', 'Só texto']], m.media, false)}
+   <label class="inline"><input type="checkbox" id="mi-sp" ${m.storePhoto !== false ? 'checked' : ''}> Post sem foto: buscar a foto na página da loja</label>
    <label class="inline"><input type="checkbox" id="mi-prev" ${m.linkPreview ? 'checked' : ''}> Prévia do link quando for só texto</label>
    <label class="inline"><input type="checkbox" id="mi-rp" ${m.noRepeatProduct ? 'checked' : ''}> Não repetir produto em 24h</label>
    <label class="inline"><input type="checkbox" id="mi-rf" ${m.noRepeatPhoto ? 'checked' : ''}> Não repetir foto em 24h</label>
@@ -514,7 +515,7 @@ function mirrorEditor() {
 }
 function readMirror() {
   return { ...editing.m, name: $('#mi-name').value, enabled: $('#mi-on').checked, sources: pickedGroups('mi-src'), targets: pickedGroups('mi-dst'), intervalMin: Number($('#mi-int').value || 0),
-    stores: chipVals('mi-stores'), onlyStoreLinks: $('#mi-only').checked, media: chipVal('mi-media') || 'original', linkPreview: $('#mi-prev').checked, noRepeatProduct: $('#mi-rp').checked, noRepeatPhoto: $('#mi-rf').checked,
+    stores: chipVals('mi-stores'), onlyStoreLinks: $('#mi-only').checked, media: chipVal('mi-media') || 'original', storePhoto: $('#mi-sp').checked, linkPreview: $('#mi-prev').checked, noRepeatProduct: $('#mi-rp').checked, noRepeatPhoto: $('#mi-rf').checked,
     mentions: chipVal('mi-ment') || 'remove', sites: chipVal('mi-sites') || 'remove', window: { enabled: $('#mi-win').checked, from: Number($('#mi-from').value), to: Number($('#mi-to').value) },
     footer: $('#mi-foot').value, blockedWords: $('#mi-block').value, filter: { minPrice: $('#mi-minp').value, maxPrice: $('#mi-maxp').value, minDiscount: $('#mi-mind').value },
     replacements: $('#mi-repl').value.split('\n').map((l) => l.split('=>')).filter((p) => p[0]?.trim()).map(([f, t]) => ({ from: f.trim(), to: (t || '').trim() })) };
@@ -590,7 +591,7 @@ async function pair() { await guard(async () => { await api('pairing', { phone: 
 // ---------- Programas de Afiliado ----------
 const CRED = {
   mercadolivre: { title: 'Mercado Livre', help: 'Sem API pública: o robô usa a sessão da sua conta. Com o ML aberto e logado no Chrome, abra a extensão Cookie-Editor → Export → Header String (ou JSON) e cole abaixo. Trate como senha.', fields: [['cookie', 'Cookie da sessão', 'password'], ['tag', 'Etiqueta (opcional)']] },
-  amazon: { title: 'Amazon', help: 'Sua tag de associado. Cadastre o grupo do WhatsApp como canal na conta de Associado.', fields: [['tag', 'Tag de afiliado']] },
+  amazon: { title: 'Amazon', help: 'Sua tag de associado. Cadastre o grupo do WhatsApp como canal na conta de Associado. Para o link sair curto (link.amazon, o mesmo do "Obter link" da SiteStripe), cole também o cookie da sessão da Amazon: com a Amazon aberta e logada no Chrome, Cookie-Editor → Export → Header String. Trate como senha. Sem o cookie, o link sai completo, mas limpo.', fields: [['tag', 'Tag de afiliado'], ['cookie', 'Cookie da sessão (para link curto)', 'password']] },
   shopee: { title: 'Shopee', help: 'App ID e Secret da Shopee Affiliate Open Platform (affiliate.shopee.com.br → Open API). Também libera o garimpo da Shopee no Feed.', fields: [['appId', 'App ID'], ['secret', 'Secret', 'password'], ['subId', 'Sub ID (opcional)']] },
   aliexpress: { title: 'AliExpress', help: 'App Key, App Secret e Tracking ID do AliExpress Portals.', fields: [['appKey', 'App Key'], ['appSecret', 'App Secret', 'password'], ['trackingId', 'Tracking ID']] },
   awin: { title: 'Awin', help: 'ID de publisher e token da API (Awin → Toolbox → API Credentials). As lojas aprovadas entram sozinhas.', fields: [['publisherId', 'ID de publisher'], ['token', 'Token da API', 'password'], ['overrides', 'Lojas extras (dominio.com.br=ID)', 'textarea']] },

@@ -110,7 +110,11 @@ export function convertAmazon(finalUrl, cred) {
   if (asin) return { url: `https://www.amazon.com.br/dp/${asin}?tag=${encodeURIComponent(cred.tag)}`, productKey: `amazon:${asin}` };
   // Página que não é de produto (busca, promoção): mantém o caminho e troca a tag
   const u = new URL(finalUrl);
-  for (const p of [...u.searchParams.keys()]) if (/^(tag|ref|linkCode|linkId|ascsubtag|psc|smid|th|pd_rd.*|pf_rd.*|content-id|_encoding|camp|creative)$/i.test(p)) u.searchParams.delete(p);
+  // Tira o rastreio de quem postou (ref_, btn_ref, linkId...) e deixa o link curto e limpo
+  for (const p of [...u.searchParams.keys()]) {
+    if (/^(tag|ref_?|linkCode|linkId|ascsubtag|psc|smid|th|btn_.*|pd_rd.*|pf_rd.*|content-id|_encoding|camp|creative|creativeASIN|sr|qid|sprefix|crid|dib.*|language|social_share|starsLeft|tl|sbo)$/i.test(p)) u.searchParams.delete(p);
+  }
+  u.pathname = u.pathname.replace(/\/ref=[^/]*$/i, '');
   u.searchParams.set('tag', cred.tag);
   u.hostname = 'www.amazon.com.br';
   return { url: u.toString(), productKey: `amazon:${u.pathname}` };
@@ -343,6 +347,25 @@ export async function convertMercadoLivre(finalUrl, cred) {
   return { url: link, productKey: `ml:${mlItemId(url) || url}`, productUrl: url };
 }
 
+// Link curto oficial da Amazon (link.amazon / amzn.to), o mesmo do botão "Obter link" da SiteStripe.
+// Usa a sessão da sua conta de Associado (cookie colado em Programas de Afiliado). Não passa pelo nosso site,
+// então não fere a regra da Amazon contra redirecionamento.
+const amazonShortCache = new Map();
+export async function amazonShortUrl(longUrl, cred) {
+  if (amazonShortCache.has(longUrl)) return amazonShortCache.get(longUrl);
+  const qs = new URLSearchParams({ longUrl, marketplaceId: '526970', storeId: cred.tag });
+  const res = await fetch(`https://www.amazon.com.br/associates/sitestripe/getShortUrl?${qs}`, {
+    headers: { cookie: normalizeCookie(cred.cookie), 'user-agent': UA, accept: 'application/json', referer: longUrl },
+    redirect: 'manual',
+    signal: AbortSignal.timeout(15000),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!json.ok || !json.shortUrl) throw new Error(res.status >= 300 && res.status < 400 ? 'sessão da Amazon expirada' : `Amazon não devolveu o link curto (${res.status})`);
+  if (amazonShortCache.size > 2000) amazonShortCache.clear();
+  amazonShortCache.set(longUrl, json.shortUrl);
+  return json.shortUrl;
+}
+
 // ---------------- Conversão de um link ----------------
 export async function convertLink(rawUrl, credentials, { enabledStores, awinMap } = {}) {
   let finalUrl = rawUrl;
@@ -355,7 +378,16 @@ export async function convertLink(rawUrl, credentials, { enabledStores, awinMap 
   if (enabledStores && !enabledStores.includes(store)) return { store, original: rawUrl, finalUrl, skipped: true };
   const c = credentials[store] || {};
   let result;
-  if (store === 'amazon') result = convertAmazon(finalUrl, c);
+  if (store === 'amazon') {
+    result = convertAmazon(finalUrl, c);
+    if (c.cookie) {
+      try {
+        result.url = await amazonShortUrl(result.url, c);
+      } catch (e) {
+        console.error('[amazon] link curto falhou, vai o link completo:', e.message);
+      }
+    }
+  }
   else if (store === 'magalu') result = convertMagalu(finalUrl, c);
   else if (store === 'shopee') result = await convertShopee(finalUrl, c);
   else if (store === 'aliexpress') result = await convertAliexpress(finalUrl, c);
