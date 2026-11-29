@@ -1,0 +1,120 @@
+// Banco de dados SQLite (um arquivo em data/robo.db). Guarda feed, histórico de preço, fila, links, cupons e templates.
+import Database from 'better-sqlite3';
+import path from 'node:path';
+import fs from 'node:fs';
+import { DATA_DIR } from './store.js';
+
+fs.mkdirSync(path.join(DATA_DIR, 'images'), { recursive: true });
+export const IMAGES_DIR = path.join(DATA_DIR, 'images');
+
+export const db = new Database(process.env.DB_FILE || path.join(DATA_DIR, 'robo.db'));
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS offers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  source TEXT NOT NULL,            -- grupo | manual | shopee | busca
+  source_jid TEXT, source_name TEXT,
+  raw_text TEXT,
+  title TEXT, store TEXT, category TEXT, is_games INTEGER DEFAULT 0,
+  price REAL, old_price REAL, discount INTEGER,
+  coupon TEXT, installments TEXT, free_shipping INTEGER DEFAULT 0,
+  image_path TEXT, image_url TEXT,
+  original_url TEXT, product_url TEXT, product_key TEXT, affiliate_url TEXT,
+  status TEXT NOT NULL DEFAULT 'pendente', -- ok | sem_link | pendente | erro | ignorada
+  resolve_note TEXT, match_score REAL,
+  badge TEXT, badge_drop REAL,
+  published_count INTEGER DEFAULT 0, last_published_at INTEGER,
+  dedupe_key TEXT
+);
+CREATE INDEX IF NOT EXISTS offers_created ON offers(created_at DESC);
+CREATE INDEX IF NOT EXISTS offers_key ON offers(product_key);
+CREATE INDEX IF NOT EXISTS offers_dedupe ON offers(dedupe_key, created_at);
+
+CREATE TABLE IF NOT EXISTS price_history (
+  product_key TEXT NOT NULL, price REAL NOT NULL, seen_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ph_key ON price_history(product_key, seen_at);
+
+CREATE TABLE IF NOT EXISTS short_links (
+  code TEXT PRIMARY KEY, url TEXT NOT NULL, store TEXT, offer_id INTEGER,
+  title TEXT, created_at INTEGER NOT NULL, clicks INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS clicks (code TEXT, at INTEGER);
+CREATE INDEX IF NOT EXISTS clicks_at ON clicks(at);
+
+CREATE TABLE IF NOT EXISTS queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at INTEGER NOT NULL, scheduled_at INTEGER NOT NULL,
+  offer_id INTEGER, target_jid TEXT NOT NULL,
+  text TEXT NOT NULL, image_path TEXT, image_url TEXT, link_preview INTEGER DEFAULT 0,
+  origin TEXT,                      -- manual | auto:<id> | espelhamento
+  status TEXT NOT NULL DEFAULT 'pendente', -- pendente | enviando | enviada | falha | cancelada
+  attempts INTEGER DEFAULT 0, last_error TEXT, sent_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS queue_due ON queue(status, scheduled_at);
+
+CREATE TABLE IF NOT EXISTS templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, body TEXT NOT NULL,
+  store TEXT, is_default INTEGER DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS coupons (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL,
+  store TEXT, code TEXT NOT NULL, description TEXT, link TEXT,
+  source TEXT, source_name TEXT, active INTEGER DEFAULT 1, valid_until INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS coupons_code ON coupons(store, code);
+
+CREATE TABLE IF NOT EXISTS automations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, enabled INTEGER DEFAULT 1,
+  config TEXT NOT NULL, last_run_at INTEGER, last_post_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS automation_posts (automation_id INTEGER, offer_id INTEGER, product_key TEXT, at INTEGER);
+CREATE INDEX IF NOT EXISTS ap_key ON automation_posts(automation_id, product_key, at);
+
+CREATE TABLE IF NOT EXISTS log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT, message TEXT, data TEXT
+);
+`);
+
+// Template padrão (parecido com o formato do grupo de referência)
+if (!db.prepare('SELECT 1 FROM templates LIMIT 1').get()) {
+  db.prepare('INSERT INTO templates (name, body, is_default) VALUES (?, ?, 1)').run(
+    'Padrão Games Promo',
+    [
+      '{cta}',
+      '*{produto}* ({loja})',
+      '',
+      '~De {preco_original}~',
+      '🔥 *Por {preco}* {desconto_txt}',
+      '💳 {parcelamento}',
+      '🎟️ Cupom: *{cupom}*',
+      '🚚 {frete}',
+      '',
+      '👉 {link}',
+    ].join('\n'),
+  );
+}
+
+export function logEvent(kind, message, data) {
+  db.prepare('INSERT INTO log (at, kind, message, data) VALUES (?, ?, ?, ?)').run(
+    Date.now(), kind, message, data ? JSON.stringify(data) : null,
+  );
+}
+
+// Limpeza diária: feed com mais de 30 dias, cliques com mais de 90, fila velha
+export function cleanup() {
+  const now = Date.now();
+  const day = 86400000;
+  const old = db.prepare("SELECT id, image_path FROM offers WHERE created_at < ? AND published_count = 0").all(now - 30 * day);
+  for (const o of old) if (o.image_path) fs.rm(path.join(IMAGES_DIR, o.image_path), { force: true }, () => {});
+  db.prepare('DELETE FROM offers WHERE created_at < ? AND published_count = 0').run(now - 30 * day);
+  db.prepare('DELETE FROM price_history WHERE seen_at < ?').run(now - 365 * day);
+  db.prepare('DELETE FROM clicks WHERE at < ?').run(now - 90 * day);
+  db.prepare("DELETE FROM queue WHERE status IN ('enviada','cancelada','falha') AND created_at < ?").run(now - 30 * day);
+  db.prepare('DELETE FROM log WHERE at < ?').run(now - 30 * day);
+}

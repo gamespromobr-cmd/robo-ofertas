@@ -1,7 +1,7 @@
 // Identifica a loja de cada link, abre links encurtados e converte para o seu link de afiliado.
 import crypto from 'node:crypto';
 
-const UA =
+export const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 
 export const STORES = {
@@ -66,8 +66,13 @@ export async function expandUrl(url, { maxHops = 10, timeoutMs = 12000 } = {}) {
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
-      if (i === 0) throw new Error(`não consegui abrir ${current}: ${e.message}`);
+      if (i === 0) throw Object.assign(new Error(`não consegui abrir ${current}: ${e.message}`), { blocked: true });
       return current;
+    }
+    if (res.status === 403 || res.status === 429) {
+      const err = new Error(`link protegido contra robôs (${res.status})`);
+      err.blocked = true;
+      throw err;
     }
     const loc = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && loc) {
@@ -248,6 +253,7 @@ export async function convertAwin(finalUrl, cred, domainMap) {
 }
 
 // ---------------- Mercado Livre (sessão do painel de afiliados) ----------------
+// Mesmo pedido que a barra de afiliados da página do produto faz (referência: Afilimax/mercado-livre-provider, MIT).
 export function mlItemId(url) {
   const m = url.match(/\b(MLB)-?(\d{6,})/i);
   return m ? `MLB${m[2]}` : null;
@@ -255,46 +261,92 @@ export function mlItemId(url) {
 
 export function cleanMlUrl(finalUrl) {
   const u = new URL(finalUrl);
-  // Remove rastreio de quem postou (matt_*, forceInApp, ref etc.)
-  const keep = new URL(`${u.origin}${u.pathname}`);
+  const keep = new URL(`${u.origin}${u.pathname}`.replace(/\/$/, ''));
   if (u.hash && /^#.*wid=/.test(u.hash)) keep.hash = u.hash;
   return keep.toString();
 }
 
-// O ML não tem API pública de links. Usamos a mesma chamada que o "Gerador de links"
-// do painel de afiliados faz, com a sessão (cookies) da sua conta.
-const ML_DEFAULT_ENDPOINT = 'https://www.mercadolivre.com.br/affiliate-program/api/v2/affiliates/createLink';
+export function isMlSocial(url) {
+  return /mercadolivre\.com\.br\/social\//i.test(url);
+}
+
+// Aceita o cookie como "a=1; b=2" (Header String) ou como JSON do Cookie-Editor
+export function normalizeCookie(raw) {
+  const s = String(raw || '').trim();
+  if (s.startsWith('[')) {
+    try {
+      return JSON.parse(s).map((c) => `${c.name}=${c.value}`).join('; ');
+    } catch {
+      return s;
+    }
+  }
+  return s.replace(/^cookie:\s*/i, '');
+}
+
+// Vitrine "social" de outro afiliado: pega o produto em destaque
+export async function resolveMlSocial(socialUrl) {
+  const res = await fetch(socialUrl, { headers: { 'user-agent': UA, 'accept-language': 'pt-BR' }, signal: AbortSignal.timeout(15000) });
+  const html = await res.text();
+  const featured = html.match(/rl-card-featured[\s\S]{0,4000}?poly-component__title[^>]*href="([^"]+)"/);
+  let url = featured ? featured[1].replace(/&amp;/g, '&') : null;
+  if (url && url.includes('url=')) {
+    try {
+      url = decodeURIComponent(new URL(url, socialUrl).searchParams.get('url') || url);
+    } catch { /* mantém */ }
+  }
+  if (!url) {
+    const any = html.match(/https:\/\/(?:produto\.mercadolivre\.com\.br\/MLB-?\d+[^"\s?<]*|www\.mercadolivre\.com\.br\/[^"\s?<]*\/p\/MLB\d+)/);
+    url = any ? any[0] : null;
+  }
+  if (!url) throw new Error('não achei o produto na vitrine do Mercado Livre');
+  return url;
+}
+
+async function mlCsrf(productUrl, cookie) {
+  let token = (cookie.match(/(?:^|;\s*)_csrf=([^;]+)/) || [])[1] || '';
+  try {
+    const page = await fetch(productUrl, { headers: { cookie, 'user-agent': UA }, signal: AbortSignal.timeout(15000) });
+    if (page.ok) {
+      const html = await page.text();
+      const m = html.match(/csrfToken["']?\s*[:=]\s*["']([^"']+)["']/) || html.match(/name="csrf-token"\s+content="([^"]+)"/);
+      if (m) token = m[1];
+    }
+  } catch { /* usa o do cookie */ }
+  return token;
+}
 
 export async function convertMercadoLivre(finalUrl, cred) {
-  if (!cred.cookie) throw new Error('sessão do Mercado Livre não cadastrada');
-  const url = cleanMlUrl(finalUrl);
-  const csrf = (cred.cookie.match(/(?:^|;\s*)_csrf=([^;]+)/) || [])[1];
-  const res = await fetch(cred.endpoint || ML_DEFAULT_ENDPOINT, {
+  const cookie = normalizeCookie(cred.cookie);
+  if (!cookie) throw new Error('sessão do Mercado Livre não cadastrada');
+  let url = finalUrl;
+  if (isMlSocial(url)) url = await resolveMlSocial(url);
+  url = cleanMlUrl(url);
+  const csrf = await mlCsrf(url, cookie);
+  const res = await fetch(cred.endpoint || 'https://www.mercadolivre.com.br/affiliate-program/api/v2/stripe/user/links', {
     method: 'POST',
     headers: {
+      accept: 'application/json, text/plain, */*',
       'content-type': 'application/json',
-      accept: 'application/json',
-      cookie: cred.cookie,
-      origin: 'https://www.mercadolivre.com.br',
-      referer: 'https://www.mercadolivre.com.br/afiliados/linkbuilder',
+      'x-csrf-token': csrf,
+      cookie,
+      referer: url,
+      origin: 'https://produto.mercadolivre.com.br',
       'user-agent': UA,
-      ...(csrf ? { 'x-csrf-token': csrf } : {}),
     },
-    body: JSON.stringify({ urls: [url], tag: cred.tag || undefined }),
+    body: JSON.stringify({ url, tag: cred.tag || undefined }),
     signal: AbortSignal.timeout(15000),
   });
-  if (res.status === 401 || res.status === 403) throw new Error('sessão do Mercado Livre expirada: reconecte no painel');
+  if (res.status === 401 || res.status === 403) throw new Error('sessão do Mercado Livre expirada: cole o cookie de novo em Programas de Afiliado');
   const json = await res.json().catch(() => ({}));
-  const item = json?.urls?.[0] || json?.links?.[0] || json;
-  const link = item?.short_url || item?.shortUrl || item?.url_short || item?.long_url;
+  const link = json.short_url || json.long_url;
   if (!link) throw new Error(`Mercado Livre recusou (${res.status}): ${JSON.stringify(json).slice(0, 200)}`);
-  return { url: link, productKey: `ml:${mlItemId(url) || url}` };
+  return { url: link, productKey: `ml:${mlItemId(url) || url}`, productUrl: url };
 }
 
 // ---------------- Conversão de um link ----------------
 export async function convertLink(rawUrl, credentials, { enabledStores, awinMap } = {}) {
   let finalUrl = rawUrl;
-  if (isShortener(rawUrl) || /mercadolivre\.com(\.br)?\/(sec|social)\//i.test(rawUrl)) {
+  if (isShortener(rawUrl) || /mercadolivre\.com(\.br)?\/sec\//i.test(rawUrl)) {
     finalUrl = await expandUrl(rawUrl);
   }
   const domains = awinMap || new Map();

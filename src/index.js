@@ -1,18 +1,39 @@
-// Ponto de entrada: liga WhatsApp + espelhamento + painel.
+// Ponto de entrada: WhatsApp + Feed + espelhamento + fila + divulgador automático + painel.
 import { WhatsApp } from './wa.js';
 import { Mirrorer } from './mirror.js';
 import { createServer } from './server.js';
+import { getConfig } from './store.js';
+import { ingestMessage } from './feed.js';
+import { QueueWorker } from './publish.js';
+import { AutomationRunner } from './automations.js';
+import { cleanup } from './db.js';
 
 const PORT = Number(process.env.PORT || 3100);
 const HOST = process.env.HOST || '127.0.0.1';
 
 let mirrorer;
-const wa = new WhatsApp({ onGroupMessage: (msg) => mirrorer.onGroupMessage(msg) });
+const wa = new WhatsApp({
+  onGroupMessage: async (msg) => {
+    // Baixa a foto uma vez só, mesmo que o espelhamento e o Feed usem
+    let mediaPromise;
+    const getMedia = msg.getMedia ? () => (mediaPromise ||= msg.getMedia()) : null;
+    const m = { ...msg, getMedia };
+    const cfg = getConfig();
+    const monitored = new Set([...(cfg.feedSources || []), ...cfg.mirrors.filter((x) => x.enabled).flatMap((x) => x.sources)]);
+    if (monitored.has(msg.source)) {
+      ingestMessage({ ...m, sourceName: wa.groups.get(msg.source)?.subject || msg.source }).catch((e) => console.error('[feed]', e));
+    }
+    await mirrorer.onGroupMessage(m);
+  },
+});
 mirrorer = new Mirrorer({ sendToGroup: (jid, payload) => wa.sendToGroup(jid, payload) });
 
 const app = createServer({ wa });
 app.listen(PORT, HOST, () => console.log(`[painel] ouvindo em http://${HOST}:${PORT}${process.env.BASE_PATH || ''}/`));
 
 wa.start().catch((e) => console.error('[wa] falha ao iniciar:', e));
+new QueueWorker({ wa }).start();
+new AutomationRunner().start();
+setInterval(cleanup, 6 * 3600000).unref();
 
 process.on('unhandledRejection', (e) => console.error('[erro]', e));

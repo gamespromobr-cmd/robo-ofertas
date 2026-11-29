@@ -1,0 +1,238 @@
+// Feed de Ofertas: recebe mensagens dos grupos monitorados, lê a oferta, acha o produto e calcula os selos.
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, IMAGES_DIR, logEvent } from './db.js';
+import { getConfig } from './store.js';
+import { parseOfferText, parseCouponOnly, categorize, titleKey } from './parse.js';
+import {
+  detectStore, expandUrl, isShortener, amazonAsin, mlItemId, shopeeIds, aliexpressId, awinDomains,
+  configuredStores, isMlSocial, resolveMlSocial,
+} from './links.js';
+import { findByTitle } from './search.js';
+
+const IGNORE_LINK = /chat\.whatsapp\.com|wa\.me|whatsapp\.com\/channel|t\.me\/|instagram\.com|tiktok\.com\/@|youtube\.com|youtu\.be|godg\.me|linktr\.ee/i;
+const AFFILIABLE = new Set(['mercadolivre', 'amazon', 'shopee', 'aliexpress', 'magalu', 'awin']);
+
+export function productKeyFor(store, url) {
+  if (!url) return null;
+  if (store === 'amazon') return amazonAsin(url) ? `amazon:${amazonAsin(url)}` : null;
+  if (store === 'mercadolivre') return mlItemId(url) ? `ml:${mlItemId(url)}` : null;
+  if (store === 'shopee') return shopeeIds(url) ? `shopee:${shopeeIds(url).split('.')[1]}` : null;
+  if (store === 'aliexpress') return aliexpressId(url) ? `aliexpress:${aliexpressId(url)}` : null;
+  try {
+    const u = new URL(url);
+    return `${store}:${u.hostname.replace(/^www\./, '')}${u.pathname.replace(/\/$/, '')}`;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------- Selos pelo histórico de preço ----------------
+export function computeBadge(key, price, excludeAfter = Date.now()) {
+  if (!key || !price) return { badge: null, drop: null };
+  const rows = db.prepare('SELECT price, seen_at FROM price_history WHERE product_key = ? AND seen_at < ? AND seen_at > ?')
+    .all(key, excludeAfter - 60000, excludeAfter - 90 * 86400000);
+  if (rows.length < 2) return { badge: null, drop: null };
+  const min = Math.min(...rows.map((r) => r.price));
+  const avg = rows.reduce((a, r) => a + r.price, 0) / rows.length;
+  const drop = (avg - price) / avg;
+  if (price < min - 0.009) return { badge: 'imperdivel', drop };
+  if (drop >= 0.1) return { badge: 'excelente', drop };
+  if (drop >= 0.03) return { badge: 'bom', drop };
+  return { badge: null, drop };
+}
+
+function recordPrice(key, price) {
+  if (!key || !price) return;
+  const last = db.prepare('SELECT price, seen_at FROM price_history WHERE product_key = ? ORDER BY seen_at DESC LIMIT 1').get(key);
+  // Mesmo preço visto há menos de 6h não conta de novo
+  if (last && Math.abs(last.price - price) < 0.01 && Date.now() - last.seen_at < 6 * 3600000) return;
+  db.prepare('INSERT INTO price_history (product_key, price, seen_at) VALUES (?, ?, ?)').run(key, price, Date.now());
+}
+
+export function priceHistory(key, days = 90) {
+  if (!key) return [];
+  return db.prepare('SELECT price, seen_at FROM price_history WHERE product_key = ? AND seen_at > ? ORDER BY seen_at')
+    .all(key, Date.now() - days * 86400000);
+}
+
+// ---------------- Achar o produto e o status ----------------
+export async function resolveOffer(offerId) {
+  const o = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
+  if (!o) return;
+  const cfg = getConfig();
+  const configured = new Set(configuredStores(cfg.credentials));
+  const awinMap = cfg.credentials.awin?.token ? await awinDomains(cfg.credentials.awin) : new Map();
+  const parsedUrls = JSON.parse(o.original_url || '[]').filter((u) => !IGNORE_LINK.test(u));
+
+  let store = null;
+  let productUrl = null;
+  let note = [];
+  let blocked = false;
+
+  for (const raw of parsedUrls) {
+    try {
+      let final = raw;
+      const direct = detectStore(raw, new Set(awinMap.keys()));
+      if (!direct || isShortener(raw) || /mercadolivre\.com(\.br)?\/sec\//i.test(raw)) final = await expandUrl(raw);
+      let s = detectStore(final, new Set(awinMap.keys()));
+      if (s === 'mercadolivre' && isMlSocial(final)) final = await resolveMlSocial(final);
+      if (s) {
+        store = s;
+        productUrl = final;
+        break;
+      }
+      note.push(`link sem loja conhecida (${new URL(final).hostname})`);
+    } catch (e) {
+      if (e.blocked) {
+        blocked = true;
+        note.push(`link protegido: ${new URL(raw).hostname}`);
+      } else note.push(e.message);
+    }
+  }
+
+  let fields = {};
+  if (!productUrl) {
+    const hint = o.store;
+    if ((blocked || !parsedUrls.length || note.length) && (hint === 'mercadolivre' || hint === 'shopee')) {
+      try {
+        const found = await findByTitle({ title: o.title, store: hint, price: o.price }, cfg.credentials);
+        if (found) {
+          store = hint;
+          productUrl = found.url;
+          fields = {
+            match_score: Math.round(found.score * 100) / 100,
+            image_url: o.image_path ? o.image_url : found.image,
+            affiliate_url: found.affiliateUrl || null,
+          };
+          note.push(`achado pela busca (${Math.round(found.score * 100)}% parecido)`);
+        } else note.push('busca pelo nome não achou produto parecido');
+      } catch (e) {
+        note.push(`busca falhou: ${e.message}`);
+      }
+    }
+  }
+
+  store = store || o.store;
+  let status;
+  if (productUrl && store && configured.has(store)) status = 'ok';
+  else if (store && (!AFFILIABLE.has(store) || !configured.has(store))) status = 'sem_afiliacao';
+  else status = 'sem_link';
+  if (store && !AFFILIABLE.has(store)) note.push('loja sem programa de afiliado configurado');
+
+  const key = productKeyFor(store, productUrl) || titleKey(store, o.title);
+  recordPrice(key, o.price);
+  const { badge, drop } = computeBadge(key, o.price);
+
+  db.prepare(`UPDATE offers SET store=?, product_url=?, product_key=?, status=?, resolve_note=?, badge=?, badge_drop=?,
+      match_score=COALESCE(?, match_score), image_url=COALESCE(image_url, ?), affiliate_url=COALESCE(?, affiliate_url), updated_at=? WHERE id=?`)
+    .run(store, productUrl, key, status, note.join(' · ') || null, badge, drop,
+      fields.match_score ?? null, fields.image_url ?? null, fields.affiliate_url ?? null, Date.now(), offerId);
+  return db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
+}
+
+// ---------------- Entrada: mensagem de um grupo ----------------
+const resolving = [];
+let busy = false;
+async function pump() {
+  if (busy) return;
+  busy = true;
+  while (resolving.length) {
+    const id = resolving.shift();
+    try {
+      await resolveOffer(id);
+    } catch (e) {
+      db.prepare("UPDATE offers SET status='erro', resolve_note=? WHERE id=?").run(e.message, id);
+    }
+  }
+  busy = false;
+}
+
+export async function ingestMessage({ source, sourceName, text, getMedia, mediaType }) {
+  if (!text || text.length < 15) return null;
+  const coupon = parseCouponOnly(text);
+  if (coupon) {
+    db.prepare(`INSERT INTO coupons (created_at, store, code, description, source, source_name) VALUES (?, ?, ?, ?, 'grupo', ?)
+      ON CONFLICT(store, code) DO UPDATE SET created_at=excluded.created_at, active=1`).run(Date.now(), coupon.store, coupon.code, coupon.description, sourceName);
+  }
+  const p = parseOfferText(text);
+  if (!p?.title || (!p.price && !p.urls.length)) return null;
+  if (coupon && !p.price) return null;
+
+  const { category, isGames } = categorize(p.title);
+  const dedupe = `${titleKey(p.store, p.title)}|${p.price ?? ''}`;
+  const dup = db.prepare('SELECT id FROM offers WHERE dedupe_key = ? AND created_at > ?').get(dedupe, Date.now() - 6 * 3600000);
+  if (dup) return dup.id;
+
+  const now = Date.now();
+  const info = db.prepare(`INSERT INTO offers (created_at, updated_at, source, source_jid, source_name, raw_text, title, store, category, is_games,
+      price, old_price, discount, coupon, installments, free_shipping, original_url, status, dedupe_key)
+      VALUES (?, ?, 'grupo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?)`)
+    .run(now, now, source, sourceName, text, p.title, p.store, category, isGames ? 1 : 0, p.price ?? null, p.oldPrice ?? null,
+      p.discount ?? null, p.coupon, p.installments, p.freeShipping ? 1 : 0, JSON.stringify(p.urls.map((u) => u.url)), dedupe);
+  const id = info.lastInsertRowid;
+
+  if (getMedia && mediaType === 'image') {
+    try {
+      const buf = await getMedia();
+      if (buf && buf.length < 5 * 1024 * 1024) {
+        const file = `${id}.jpg`;
+        fs.writeFileSync(path.join(IMAGES_DIR, file), buf);
+        db.prepare('UPDATE offers SET image_path = ? WHERE id = ?').run(file, id);
+      }
+    } catch (e) {
+      logEvent('feed', 'falha ao baixar foto', { id, error: e.message });
+    }
+  }
+  resolving.push(id);
+  pump();
+  return id;
+}
+
+// Oferta criada à mão ou pelo garimpo da Shopee
+export function addOffer(o) {
+  const now = Date.now();
+  const { category, isGames } = categorize(o.title || '');
+  const key = o.productKey || productKeyFor(o.store, o.productUrl) || titleKey(o.store, o.title);
+  const info = db.prepare(`INSERT INTO offers (created_at, updated_at, source, source_name, title, store, category, is_games, price, old_price,
+      discount, coupon, installments, free_shipping, image_url, image_path, product_url, product_key, affiliate_url, status, dedupe_key, raw_text)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(now, now, o.source || 'manual', o.sourceName || null, o.title, o.store, o.category || category, isGames ? 1 : 0,
+      o.price ?? null, o.oldPrice ?? null, o.discount ?? (o.oldPrice && o.price ? Math.round((1 - o.price / o.oldPrice) * 100) : null),
+      o.coupon || null, o.installments || null, o.freeShipping ? 1 : 0, o.image || null, o.imagePath || null, o.productUrl || null, key,
+      o.affiliateUrl || null, o.status || 'ok', `${key}|${o.price ?? ''}`, o.rawText || null);
+  recordPrice(key, o.price);
+  const { badge, drop } = computeBadge(key, o.price);
+  db.prepare('UPDATE offers SET badge=?, badge_drop=? WHERE id=?').run(badge, drop, info.lastInsertRowid);
+  return info.lastInsertRowid;
+}
+
+// ---------------- Consulta do Feed ----------------
+export function listFeed(q = {}) {
+  const where = [];
+  const args = [];
+  const hours = Number(q.hours || 24);
+  where.push('created_at > ?');
+  args.push(Date.now() - hours * 3600000);
+  if (q.status === 'prontas') where.push("status = 'ok'");
+  else if (q.status === 'sem_link') where.push("status = 'sem_link'");
+  else if (q.status === 'todas_afiliaveis') where.push("status != 'sem_afiliacao' AND status != 'ignorada'");
+  else if (q.status === 'sem_afiliacao') where.push("status = 'sem_afiliacao'");
+  if (q.store) { where.push('store = ?'); args.push(q.store); }
+  if (q.category) { where.push('category = ?'); args.push(q.category); }
+  if (q.games === '1') where.push('is_games = 1');
+  if (q.badge) { where.push('badge = ?'); args.push(q.badge); }
+  if (q.minDiscount) { where.push('discount >= ?'); args.push(Number(q.minDiscount)); }
+  if (q.maxPrice) { where.push('price <= ?'); args.push(Number(q.maxPrice)); }
+  if (q.q) { where.push('title LIKE ?'); args.push(`%${q.q}%`); }
+  if (q.source) { where.push('source_jid = ?'); args.push(q.source); }
+  if (q.published === '1') where.push('published_count > 0');
+  if (q.origin) { where.push('source = ?'); args.push(q.origin); }
+  const order = q.published === '1' ? 'last_published_at DESC' : q.sort === 'desconto' ? 'discount DESC NULLS LAST, created_at DESC'
+    : q.sort === 'menor_preco' ? 'price ASC NULLS LAST' : 'created_at DESC';
+  const limit = Math.min(Number(q.limit || 40), 200);
+  const offset = Number(q.offset || 0);
+  const rows = db.prepare(`SELECT * FROM offers WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, limit, offset);
+  const total = db.prepare(`SELECT COUNT(*) n FROM offers WHERE ${where.join(' AND ')}`).get(...args).n;
+  return { total, rows: rows.map((r) => ({ ...r, history: priceHistory(r.product_key, 60).slice(-20) })) };
+}

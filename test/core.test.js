@@ -102,7 +102,8 @@ test('espelhamento: troca ML e Amazon, remove @, grupo e site, põe rodapé', as
   const restore = mockFetch([
     ['meli.la/abc', () => redirect('https://www.mercadolivre.com.br/sec/xyz')],
     ['mercadolivre.com.br/sec/xyz', () => redirect('https://produto.mercadolivre.com.br/MLB-1111111-headset?matt_tool=1')],
-    ['createLink', (u, o) => { mlBody = JSON.parse(o.body); mlHeaders = o.headers; return json({ urls: [{ short_url: 'https://meli.la/MEU1' }] }); }],
+    ['stripe/user/links', (u, o) => { mlBody = JSON.parse(o.body); mlHeaders = o.headers; return json({ short_url: 'https://meli.la/MEU1' }); }],
+    ['produto.mercadolivre.com.br/MLB-1111111-headset', () => new Response('<script>{"csrfToken":"TOKEN2"}</script>', { status: 200 })],
     ['amzn.to/xyz', () => redirect('https://www.amazon.com.br/dp/B0CL5KNB9M?tag=outro-20')],
   ]);
   try {
@@ -113,8 +114,8 @@ test('espelhamento: troca ML e Amazon, remove @, grupo e site, põe rodapé', as
     assert.match(r.text, /https:\/\/www\.amazon\.com\.br\/dp\/B0CL5KNB9M\?tag=gamespromob06-20/);
     assert.doesNotMatch(r.text, /outroperfil|chat\.whatsapp|ofertasdooutro|outro-20|meli\.la\/abc/);
     assert.ok(r.text.endsWith('🎮 gamespromo.com.br'));
-    assert.deepEqual(mlBody, { urls: ['https://produto.mercadolivre.com.br/MLB-1111111-headset'], tag: 'gp' });
-    assert.equal(mlHeaders['x-csrf-token'], 'TOKEN1');
+    assert.deepEqual(mlBody, { url: 'https://produto.mercadolivre.com.br/MLB-1111111-headset', tag: 'gp' });
+    assert.equal(mlHeaders['x-csrf-token'], 'TOKEN2');
     assert.deepEqual(r.productKeys.sort(), ['amazon:B0CL5KNB9M', 'ml:MLB1111111']);
   } finally {
     restore();
@@ -124,7 +125,8 @@ test('espelhamento: troca ML e Amazon, remove @, grupo e site, põe rodapé', as
 test('espelhamento: se a conversão falhar, não posta (nunca sai link alheio)', async () => {
   const restore = mockFetch([
     ['meli.la/abc', () => redirect('https://produto.mercadolivre.com.br/MLB-1111111-x')],
-    ['createLink', () => new Response('{}', { status: 403 })],
+    ['produto.mercadolivre.com.br/MLB-1111111-x', () => new Response('', { status: 200 })],
+    ['stripe/user/links', () => new Response('{}', { status: 403 })],
   ]);
   try {
     const r = await buildOffer('Oferta https://meli.la/abc', { stores: ['mercadolivre'] }, cfg);

@@ -16,7 +16,13 @@ const DEFAULT_CONFIG = {
     magalu: { store: '' },
   },
   // Seus dados para trocar @ e site
-  profile: { instagram: '', site: '', offerPageBase: '' },
+  profile: { instagram: '', site: '', offerPageBase: '', shortBase: '', defaultCta: '' },
+  // Grupos cujas ofertas entram no Feed (além das origens dos espelhamentos)
+  feedSources: [],
+  // Como o link sai no grupo, por loja: 'curto' (seu domínio) ou 'direto'
+  linkModes: { amazon: 'direto' },
+  // Publicação no site (WordPress)
+  wordpress: { enabled: false, url: 'https://www.gamespromo.com.br', user: '', appPassword: '', status: 'publish', metaMap: '{}' },
   // Espelhamentos
   mirrors: [],
   // Envio

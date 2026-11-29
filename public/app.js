@@ -1,0 +1,589 @@
+// Painel do Robô de Ofertas — páginas com menu lateral.
+const NAV = [
+  ['inicio', '⌂', 'Início'],
+  ['feed', '✦', 'Feed de Ofertas'],
+  ['publicar', '＋', 'Publicar Oferta'],
+  ['minhas', '◈', 'Minhas Ofertas'],
+  ['cupons', '%', 'Cupons'],
+  ['links', '↗', 'Links e cliques'],
+  ['§', 'Automações'],
+  ['mensagem', '✉', 'Enviar Mensagem'],
+  ['divulgador', '⚡', 'Divulgador Automático'],
+  ['espelhamento', '⇄', 'Espelhamento'],
+  ['fila', '☰', 'Fila de Envios'],
+  ['§', 'Configurações'],
+  ['whatsapp', '◉', 'WhatsApp e Grupos'],
+  ['lojas', '🏷', 'Programas de Afiliado'],
+  ['templates', '✎', 'Templates'],
+  ['site', '⚙', 'Site, links e ajustes'],
+  ['ferramentas', '🔧', 'Ferramentas'],
+];
+const STORE_NAME = { mercadolivre: 'Mercado Livre', amazon: 'Amazon', shopee: 'Shopee', aliexpress: 'AliExpress', awin: 'Awin', magalu: 'Magalu', kabum: 'KaBuM!', pichau: 'Pichau', terabyte: 'Terabyte' };
+const BADGE = { imperdivel: ['IMPERDÍVEL', 'Menor preço do histórico'], excelente: ['EXCELENTE', 'Caiu 10% ou mais'], bom: ['BOM PREÇO', 'Caiu 3% ou mais'] };
+const STATUS = { ok: ['pronta', 'ok'], sem_link: ['precisa do link', 'warn'], sem_afiliacao: ['sem afiliação', 'bad'], pendente: ['analisando…', 'info'], erro: ['erro', 'bad'], ignorada: ['ignorada', ''] };
+
+let page = location.hash.slice(1) || 'inicio';
+let S = { state: null, cfg: null };
+let feedSel = new Set();
+let feedQuery = { hours: 24, status: 'todas_afiliaveis', sort: 'recentes', games: '' };
+let editing = null;
+let feedTimer = null;
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const brl = (n) => (n == null || n === '' ? '' : 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const store = (s) => STORE_NAME[s] || s || '—';
+const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : `há ${Math.round(m / 1440)} d`; };
+const dt = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const imgOf = (o) => (o.image_path ? `img/${o.image_path}` : o.image_url || '');
+const groupName = (jid) => S.state?.wa.groups.find((g) => g.jid === jid)?.subject || jid;
+
+async function api(path, body, method) {
+  const r = await fetch('api/' + path, body !== undefined ? { method: method || 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : method ? { method } : {});
+  if (r.status === 401) { location.reload(); throw new Error('login'); }
+  const j = await r.json();
+  if (j && j.error) throw new Error(j.error);
+  return j;
+}
+function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.style.background = bad ? 'var(--bad)' : 'var(--accent)'; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = 'none'), 3200); }
+async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message, true); } }
+async function saveCfg(msg = 'Salvo ✔') { S.cfg = await api('config', S.cfg); toast(msg); await refreshState(); }
+function openModal(html) { $('#modal-box').innerHTML = html; $('#modal').classList.remove('hidden'); }
+function closeModal() { $('#modal').classList.add('hidden'); }
+$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
+
+async function refreshState() {
+  S.state = await api('state');
+  const w = S.state.wa;
+  $('#wa-chip').innerHTML = (w.status === 'conectado' ? '🟢 ' : w.status.includes('QR') ? '🟡 ' : '🔴 ') + esc(w.status === 'conectado' ? (w.me?.id || '').split('@')[0] : w.status);
+  const pend = S.state.queue?.pendente || 0;
+  document.querySelectorAll('nav a[data-p="fila"] .badge').forEach((b) => (b.textContent = pend || ''));
+}
+
+function renderNav() {
+  $('#nav').innerHTML = NAV.map((n) => n[0] === '§' ? `<div class="sec">${n[1]}</div>`
+    : `<a href="#${n[0]}" data-p="${n[0]}" class="${n[0] === page ? 'on' : ''}"><span class="ic">${n[1]}</span>${n[2]}${n[0] === 'fila' ? '<span class="badge"></span>' : ''}</a>`).join('');
+}
+window.addEventListener('hashchange', () => { page = location.hash.slice(1) || 'inicio'; editing = null; document.body.classList.remove('nav-open'); renderNav(); render(); });
+
+// ---------- Componentes ----------
+function groupPicker(id, selected = [], { onlyAdmin = false } = {}) {
+  const groups = (S.state.wa.groups || []).filter((g) => !onlyAdmin || g.isAdmin);
+  const lists = S.cfg.lists || [];
+  if (!groups.length) return `<p class="muted">${S.state.wa.status === 'conectado' ? (onlyAdmin ? 'Nenhum grupo em que o número é admin.' : 'Nenhum grupo.') + ' <a href="#" onclick="refreshGroups();return false">Atualizar grupos</a>' : 'Conecte o WhatsApp primeiro (WhatsApp e Grupos).'}</p>`;
+  return `<div id="${id}">${lists.length ? `<div class="chips" style="margin-bottom:6px">${lists.map((l) => `<span class="chip" onclick="pickList('${id}','${l.id}')">+ ${esc(l.name)}</span>`).join('')}</div>` : ''}
+    <input type="text" placeholder="Buscar grupo…" oninput="filterList(this)"><div class="list" style="margin-top:6px">${groups.map((g) => `
+    <label class="item" data-name="${esc(g.subject.toLowerCase())}"><input type="checkbox" value="${g.jid}" ${selected.includes(g.jid) ? 'checked' : ''}>
+    ${esc(g.subject)}<small>${g.size} membros${g.isAdmin ? ' · admin' : ''}</small></label>`).join('')}</div></div>`;
+}
+function pickedGroups(id) { return [...document.querySelectorAll(`#${id} input[type=checkbox]:checked`)].map((i) => i.value); }
+function pickList(id, listId) { const l = (S.cfg.lists || []).find((x) => x.id === listId); l?.jids.forEach((j) => { const c = document.querySelector(`#${id} input[value="${j}"]`); if (c) c.checked = true; }); }
+function filterList(inp) { const q = inp.value.toLowerCase(); inp.nextElementSibling.querySelectorAll('.item').forEach((el) => (el.style.display = el.dataset.name.includes(q) ? '' : 'none')); }
+async function refreshGroups() { await guard(async () => { await api('groups/refresh', {}); await refreshState(); render(); toast('Grupos atualizados'); }); }
+function chips(name, options, selected, multi = true) {
+  return `<div class="chips" data-chips="${name}">${options.map(([v, l]) => `<span class="chip ${(multi ? selected.includes(v) : selected === v) ? 'on' : ''}" data-v="${esc(v)}" onclick="toggleChip(this,${multi})">${esc(l)}</span>`).join('')}</div>`;
+}
+function toggleChip(el, multi) { if (!multi) el.parentElement.querySelectorAll('.chip').forEach((c) => c.classList.remove('on')); el.classList.toggle('on', multi ? !el.classList.contains('on') : true); }
+function chipVals(name) { return [...document.querySelectorAll(`[data-chips="${name}"] .chip.on`)].map((c) => c.dataset.v); }
+function chipVal(name) { return chipVals(name)[0]; }
+const storeOpts = () => Object.keys(S.state.stores).map((k) => [k, store(k)]);
+function sparkline(hist) {
+  if (!hist || hist.length < 2) return '<span>Ainda sem variação</span>';
+  const p = hist.map((h) => h.price); const min = Math.min(...p); const max = Math.max(...p); const w = 90; const hh = 24;
+  const pts = p.map((v, i) => `${(i / (p.length - 1)) * w},${max === min ? hh / 2 : hh - ((v - min) / (max - min)) * hh}`).join(' ');
+  const first = p[0]; const last = p[p.length - 1]; const pct = ((last - first) / first) * 100;
+  return `<svg width="${w}" height="${hh}"><polyline fill="none" stroke="${pct <= 0 ? '#34d399' : '#f87171'}" stroke-width="2" points="${pts}"/></svg><span>${pct > 0 ? '+' : ''}${pct.toFixed(1)}%</span>`;
+}
+const tplOptions = (sel) => `<option value="">Template padrão</option>` + (S.templates || []).map((t) => `<option value="${t.id}" ${String(sel) === String(t.id) ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+async function loadTemplates() { S.templates = await api('templates'); }
+
+// ---------- Início ----------
+async function pInicio() {
+  const s = await api('stats');
+  const autos = await api('automations');
+  const max = Math.max(1, ...s.dias.flatMap((d) => [d.ofertas, d.enviadas, d.cliques]));
+  const w = S.state.wa; const cfg = S.cfg;
+  const steps = [
+    [w.status === 'conectado', 'Conectar o WhatsApp do robô', 'whatsapp'],
+    [S.state.configured.length > 0, 'Cadastrar pelo menos uma loja (Programas de Afiliado)', 'lojas'],
+    [(cfg.feedSources || []).length > 0, 'Escolher grupos para monitorar no Feed', 'whatsapp'],
+    [!!cfg.profile.shortBase, 'Ligar os links curtos com o seu domínio', 'site'],
+    [autos.some((a) => a.enabled), 'Criar um Divulgador automático', 'divulgador'],
+  ];
+  return `<div class="stats">
+    ${[['Ofertas hoje no Feed', s.hoje.ofertas], ['Prontas para postar', s.prontas], ['Precisam do link', s.semLink], ['Enviadas hoje', s.hoje.enviadas], ['Cliques hoje', s.hoje.cliques], ['Na fila', s.fila.pendente || 0]]
+      .map(([l, v]) => `<div class="stat"><span>${l}</span><b>${v}</b></div>`).join('')}</div>
+  <div class="row" style="grid-template-columns:2fr 1fr;align-items:start">
+   <div class="card"><h2>Últimos 7 dias</h2><div class="legend"><span><span class="tag" style="background:#22D3EE"> </span> ofertas no feed</span><span><span class="tag" style="background:#34d399"> </span> enviadas</span><span><span class="tag" style="background:#facc15"> </span> cliques</span></div>
+    <div class="bars">${s.dias.map((d) => `<div class="col"><div class="bw"><div style="height:${(d.ofertas / max) * 120}px;background:#22D3EE" title="${d.ofertas} ofertas"></div><div style="height:${(d.enviadas / max) * 120}px;background:#34d399" title="${d.enviadas} enviadas"></div><div style="height:${(d.cliques / max) * 120}px;background:#facc15" title="${d.cliques} cliques"></div></div>${d.dia}</div>`).join('')}</div></div>
+   <div class="card"><h2>Primeiros passos</h2><ul class="check" style="padding-left:18px">${steps.map(([ok, t, p]) => `<li>${ok ? '✅' : '⬜'} <a href="#${p}">${t}</a></li>`).join('')}</ul></div>
+  </div>
+  <div class="row" style="align-items:start">
+   <div class="card"><h2>Lojas no Feed (7 dias)</h2>${s.lojas.length ? `<table>${s.lojas.map((l) => `<tr><td>${esc(store(l.store))}</td><td>${l.n}</td></tr>`).join('')}</table>` : '<p class="muted">Nada ainda.</p>'}</div>
+   <div class="card"><h2>Links mais clicados</h2>${s.topLinks.length ? `<table>${s.topLinks.map((l) => `<tr><td>${esc((l.title || l.code).slice(0, 60))}</td><td>${l.clicks}</td></tr>`).join('')}</table>` : '<p class="muted">Nada ainda.</p>'}</div>
+  </div>`;
+}
+
+// ---------- Feed ----------
+function feedFilters() {
+  const q = feedQuery;
+  const opt = (arr, v) => arr.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${l}</option>`).join('');
+  return `<div class="card"><div class="filters">
+    <input type="text" id="f-q" placeholder="Buscar pelo nome do produto…" value="${esc(q.q || '')}" onkeydown="if(event.key==='Enter')applyFeed()">
+    <select id="f-store">${opt([['', 'Todas as lojas'], ...storeOpts(), ['kabum', 'KaBuM!']], q.store)}</select>
+    <select id="f-cat">${opt([['', 'Todas as categorias'], ...S.state.categories.map((c) => [c, c])], q.category)}</select>
+    <select id="f-hours">${opt([[3, 'Últimas 3h'], [6, 'Últimas 6h'], [24, 'Últimas 24h'], [72, 'Últimos 3 dias'], [168, 'Últimos 7 dias']], q.hours)}</select>
+    <select id="f-status">${opt([['todas_afiliaveis', 'Todas (minhas lojas)'], ['prontas', 'Só prontas'], ['sem_link', 'Precisam do link'], ['sem_afiliacao', 'Sem afiliação']], q.status)}</select>
+    <select id="f-sort">${opt([['recentes', 'Mais recentes'], ['desconto', 'Maior desconto'], ['menor_preco', 'Menor preço']], q.sort)}</select>
+  </div>
+  <div class="row" style="margin-top:8px;grid-template-columns:auto auto 1fr auto">
+    <label class="inline"><input type="checkbox" id="f-games" ${q.games === '1' ? 'checked' : ''}> Só games, PC e hardware</label>
+    <select id="f-badge" style="width:auto">${opt([['', 'Qualquer selo'], ['imperdivel', 'Imperdível'], ['excelente', 'Excelente'], ['bom', 'Bom preço']], q.badge)}</select>
+    <span></span><button class="btn" onclick="applyFeed()">Buscar</button>
+  </div></div>
+  <div class="legend">${Object.entries(BADGE).map(([k, [t, d]]) => `<span><span class="bdg b-${k}">${t}</span> ${d}</span>`).join('')}<span style="margin-left:auto">Atualiza sozinho a cada 30 s</span></div>`;
+}
+function applyFeed() {
+  feedQuery = { q: $('#f-q').value, store: $('#f-store').value, category: $('#f-cat').value, hours: $('#f-hours').value, status: $('#f-status').value, sort: $('#f-sort').value, games: $('#f-games').checked ? '1' : '', badge: $('#f-badge').value };
+  feedSel.clear(); render();
+}
+function offerCard(o, { selectable = true } = {}) {
+  const [stLabel, stCls] = STATUS[o.status] || [o.status, ''];
+  const disc = o.discount || (o.old_price && o.price ? Math.round((1 - o.price / o.old_price) * 100) : null);
+  const b = BADGE[o.badge];
+  return `<div class="offer ${feedSel.has(o.id) ? 'sel' : ''} ${o.badge || ''}" id="of-${o.id}">
+   ${b ? `<div class="ribbon b-${o.badge}"><span>⚡ ${b[0]}</span><span>${o.badge_drop != null && o.badge !== 'imperdivel' ? 'CAIU ' + Math.round(o.badge_drop * 100) + '%' : b[1].toUpperCase()}</span></div>` : ''}
+   <div class="img">${imgOf(o) ? `<img src="${esc(imgOf(o))}" loading="lazy" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'noimg',textContent:'sem foto'}))">` : '<span class="noimg">sem foto</span>'}
+    ${selectable && o.status === 'ok' ? `<input type="checkbox" class="ck" ${feedSel.has(o.id) ? 'checked' : ''} onchange="toggleSel(${o.id},this.checked)">` : ''}
+    ${disc ? `<span class="off">-${disc}%</span>` : ''}</div>
+   <div class="body">
+    <div class="meta"><span>${esc(store(o.store))}</span><span>${ago(o.created_at)}</span></div>
+    <div class="t" title="${esc(o.title)}">${esc(o.title)}</div>
+    <div class="meta" style="text-transform:none"><span>${esc(o.category || '')}</span><span class="tag ${stCls}">${stLabel}</span></div>
+    ${o.old_price && o.old_price > o.price ? `<div class="old">${brl(o.old_price)}</div>` : ''}
+    <div class="price">${o.price ? brl(o.price) : '<span class="muted">sem preço</span>'}</div>
+    ${o.old_price && o.old_price > o.price ? `<div class="eco">economia de ${brl(o.old_price - o.price)}</div>` : ''}
+    ${o.installments ? `<div class="muted">${esc(o.installments)}</div>` : ''}
+    ${o.coupon ? `<div><span class="cpn">🎟️ ${esc(o.coupon)}</span></div>` : ''}
+    <div class="hist">${sparkline(o.history)}</div>
+    <div class="note">${esc(o.source_name || '')}${o.resolve_note ? ' · ' + esc(o.resolve_note) : ''}</div>
+   </div>
+   <div class="acts">
+    ${o.product_url ? `<a class="btn ghost sm" href="${esc(o.product_url)}" target="_blank" rel="noopener">Abrir na loja</a>` : ''}
+    ${o.status === 'ok' ? `<button class="btn sm" onclick="openPublish([${o.id}])">Publicar</button>`
+      : o.status === 'sem_link' || o.status === 'erro' ? `<button class="btn sm" onclick="pasteLink(${o.id})">Colar link</button>` : ''}
+    <button class="btn ghost sm" title="Ignorar" onclick="ignoreOffer(${o.id})">✕</button>
+   </div></div>`;
+}
+function toggleSel(id, on) { on ? feedSel.add(id) : feedSel.delete(id); $(`#of-${id}`)?.classList.toggle('sel', on); renderBulk(); }
+function renderBulk() { const b = $('#bulk'); if (!b) return; b.style.display = feedSel.size ? 'flex' : 'none'; b.querySelector('b').textContent = feedSel.size; }
+async function ignoreOffer(id) { await guard(async () => { await api(`offer/${id}/ignore`, {}); $(`#of-${id}`)?.remove(); }); }
+function pasteLink(id) {
+  openModal(`<h2>Colar o link do produto</h2><p class="muted">O link original desta oferta não pôde ser aberto (protegido ou sem link). Cole o link do produto na loja (pode ser o seu link de afiliado também).</p>
+   <input type="url" id="pl-url" placeholder="https://..."><div class="btns"><button class="btn" onclick="savePaste(${id})">Salvar</button><button class="btn ghost" onclick="closeModal()">Cancelar</button></div>`);
+  $('#pl-url').focus();
+}
+async function savePaste(id) { await guard(async () => { const o = await api(`offer/${id}/link`, { url: $('#pl-url').value }); closeModal(); toast(o.status === 'ok' ? 'Pronta para publicar ✔' : 'Salvo, mas essa loja não está nos seus programas'); render(); }); }
+
+async function pFeed() {
+  clearInterval(feedTimer);
+  feedTimer = setInterval(() => { if (page === 'feed' && !$('#modal:not(.hidden)')) loadFeedGrid(); }, 30000);
+  setTimeout(loadFeedGrid, 0);
+  return `<div class="tabs"><button class="on">Geral</button><button onclick="location.hash='shopee'">Shopee (garimpo)</button></div>
+   ${feedFilters()}<div id="feed-grid"><p class="muted">Carregando…</p></div>
+   <div class="bulk" id="bulk" style="display:none"><span><b>0</b> selecionadas</span><button class="btn" onclick="openPublish([...feedSel])">Publicar selecionadas</button><button class="btn ghost" onclick="feedSel.clear();render()">Limpar</button></div>`;
+}
+async function loadFeedGrid() {
+  const qs = new URLSearchParams(Object.entries(feedQuery).filter(([, v]) => v !== '' && v != null)).toString();
+  const r = await api('feed?' + qs + '&limit=80');
+  const g = $('#feed-grid'); if (!g) return;
+  g.innerHTML = `<p class="muted">${r.total} ofertas</p>` + (r.rows.length ? `<div class="grid">${r.rows.map((o) => offerCard(o)).join('')}</div>`
+    : `<div class="card"><p>Nenhuma oferta com esses filtros.</p><p class="muted">O Feed se enche com as ofertas dos grupos que você escolher em <a href="#whatsapp">WhatsApp e Grupos → Monitorar no Feed</a>, com o garimpo da <a href="#shopee">Shopee</a> e com o que você cadastrar em <a href="#publicar">Publicar Oferta</a>.</p></div>`);
+  renderBulk();
+}
+
+// ---------- Publicar (modal) ----------
+async function openPublish(ids) {
+  await loadTemplates();
+  const wp = S.cfg.wordpress?.enabled;
+  openModal(`<h2>Publicar ${ids.length > 1 ? ids.length + ' ofertas' : 'oferta'}</h2>
+   <label>Grupos</label>${groupPicker('pub-groups', [], { onlyAdmin: true })}
+   <div class="row"><div><label>Template</label><select id="pub-tpl" onchange="pubPreview(${ids[0]})">${tplOptions()}</select></div>
+   <div><label>Quando</label><input type="datetime-local" id="pub-at"></div></div>
+   ${wp ? '<label class="inline"><input type="checkbox" id="pub-site" checked> Publicar também no site</label>' : ''}
+   ${ids.length === 1 ? '<label>Mensagem (pode editar)</label><textarea id="pub-text" style="min-height:200px"></textarea><p class="muted">O link é criado na hora de enviar.</p>' : `<p class="muted">Cada oferta usa o template escolhido. ${ids.length > 1 ? 'Elas entram na fila e saem uma de cada vez, com a espera configurada.' : ''}</p>`}
+   <div class="btns"><button class="btn" id="pub-go" onclick="doPublish([${ids}])">Publicar</button><button class="btn ghost" onclick="closeModal()">Cancelar</button></div>`);
+  if (ids.length === 1) pubPreview(ids[0]);
+}
+async function pubPreview(id) { if (!$('#pub-text')) return; const r = await api('preview', { offerId: id, templateId: $('#pub-tpl').value || null }); $('#pub-text').value = r.text; }
+async function doPublish(ids) {
+  const targets = pickedGroups('pub-groups');
+  const site = !!$('#pub-site')?.checked;
+  if (!targets.length && !site) return toast('Escolha pelo menos um grupo', true);
+  const at = $('#pub-at').value ? new Date($('#pub-at').value).getTime() : null;
+  let text = $('#pub-text')?.value;
+  if (text) text = text.replace('🔗 (link gerado na hora de enviar)', '{link}');
+  $('#pub-go').disabled = true;
+  await guard(async () => {
+    const res = await api('publish', { offerIds: ids, targets, templateId: $('#pub-tpl').value || null, at, site, text: text && text.includes('{link}') ? null : text });
+    const errs = res.filter((r) => r.error);
+    closeModal(); feedSel.clear();
+    toast(errs.length ? `${res.length - errs.length} na fila · ${errs.length} com erro: ${errs[0].error}` : `${res.reduce((a, r) => a + (r.queued || 0), 0)} envios na fila ✔`, !!errs.length);
+    if (page === 'feed') loadFeedGrid();
+  });
+  const b = $('#pub-go'); if (b) b.disabled = false;
+}
+
+// ---------- Shopee (garimpo) ----------
+let shopeeResults = [];
+async function pShopee() {
+  if (!S.state.configured.includes('shopee')) return `<div class="card"><h2>Garimpo da Shopee</h2><p>Cadastre o App ID e o Secret da Shopee em <a href="#lojas">Programas de Afiliado</a> para buscar ofertas direto na Shopee.</p></div>`;
+  return `<div class="tabs"><button onclick="location.hash='feed'">Geral</button><button class="on">Shopee (garimpo)</button></div>
+   <div class="card"><div class="row" style="grid-template-columns:2fr 1fr auto"><input type="text" id="sh-q" placeholder="Ex.: controle ps5, headset gamer, ssd 1tb" onkeydown="if(event.key==='Enter')shopeeSearch()">
+   <select id="sh-sort"><option value="2">Mais vendidos</option><option value="5">Maior comissão</option><option value="3">Menor preço</option><option value="1">Relevância</option></select>
+   <button class="btn" onclick="shopeeSearch()">Buscar</button></div></div><div id="sh-res"></div>`;
+}
+async function shopeeSearch() {
+  $('#sh-res').innerHTML = '<p class="muted">Buscando…</p>';
+  await guard(async () => {
+    shopeeResults = await api('shopee/search', { keyword: $('#sh-q').value, sortType: $('#sh-sort').value });
+    $('#sh-res').innerHTML = `<div class="grid">${shopeeResults.map((it, i) => `<div class="offer"><div class="img"><img src="${esc(it.image)}" loading="lazy">${it.discount ? `<span class="off">-${it.discount}%</span>` : ''}</div>
+      <div class="body"><div class="meta"><span>Shopee</span><span>${it.commission ? 'comissão ' + Math.round(it.commission * 100) + '%' : ''}</span></div><div class="t">${esc(it.title)}</div>
+      ${it.oldPrice ? `<div class="old">${brl(it.oldPrice)}</div>` : ''}<div class="price">${brl(it.price)}</div><div class="note">${it.sales ? it.sales + ' vendidos' : ''} ${it.rating ? '· ★ ' + it.rating : ''}</div></div>
+      <div class="acts"><a class="btn ghost sm" href="${esc(it.url)}" target="_blank">Abrir</a><button class="btn sm" onclick="shopeeAdd(${i})">Pôr no Feed</button></div></div>`).join('') || '<p>Nada encontrado.</p>'}</div>`;
+  });
+}
+async function shopeeAdd(i) { await guard(async () => { const [id] = await api('shopee/add', { items: [shopeeResults[i]] }); toast('No Feed ✔'); openPublish([id]); }); }
+
+// ---------- Publicar Oferta (colando a URL) ----------
+let manual = {};
+function pPublicar() {
+  return `<div class="card"><h2>Criar oferta a partir do link</h2><p class="muted">Cole o link do produto (de qualquer loja configurada). O robô busca nome, preço e foto; você confere e publica.</p>
+   <div class="row" style="grid-template-columns:1fr auto"><input type="url" id="m-url" placeholder="https://..." onkeydown="if(event.key==='Enter')manualFetch()"><button class="btn" onclick="manualFetch()">Buscar dados</button></div></div>
+   <div id="m-form"></div>`;
+}
+async function manualFetch() {
+  $('#m-form').innerHTML = '<p class="muted">Lendo a página…</p>';
+  await guard(async () => { manual = await api('manual/fetch', { url: $('#m-url').value }); renderManualForm(); });
+}
+function renderManualForm() {
+  const m = manual;
+  $('#m-form').innerHTML = `<div class="card"><div class="row" style="grid-template-columns:200px 1fr;align-items:start">
+   <div><div class="offer"><div class="img">${m.image ? `<img src="${esc(m.image)}" id="m-prev">` : '<span class="noimg">sem foto</span>'}</div></div>
+    <label>Ou envie uma foto</label><input type="file" accept="image/*" id="m-file" onchange="manualFile(this)"></div>
+   <div>${m.error ? `<p class="tag warn">${esc(m.error)}</p>` : ''}
+    <label>Nome do produto</label><input type="text" id="m-title" value="${esc(m.title || '')}">
+    <div class="row"><div><label>Loja</label><select id="m-store">${storeOpts().map(([k, l]) => `<option value="${k}" ${m.store === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+     <div><label>Preço (R$)</label><input type="number" step="0.01" id="m-price" value="${m.price || ''}"></div>
+     <div><label>Preço antigo (R$)</label><input type="number" step="0.01" id="m-old" value="${m.oldPrice || ''}"></div></div>
+    <div class="row"><div><label>Cupom</label><input type="text" id="m-coupon"></div><div><label>Parcelamento</label><input type="text" id="m-inst" placeholder="Em até 10x sem juros"></div></div>
+    <label class="inline"><input type="checkbox" id="m-frete"> Frete grátis</label>
+    <label>Link do produto</label><input type="url" id="m-link" value="${esc(m.url || '')}">
+    <div class="btns"><button class="btn" onclick="manualCreate(true)">Salvar e publicar</button><button class="btn sec" onclick="manualCreate(false)">Só salvar no Feed</button></div>
+   </div></div></div>`;
+}
+function manualFile(inp) { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { manual.imageBase64 = r.result; const p = $('#m-prev'); if (p) p.src = r.result; else inp.closest('.row').querySelector('.img').innerHTML = `<img src="${r.result}">`; }; r.readAsDataURL(f); }
+async function manualCreate(andPublish) {
+  await guard(async () => {
+    const { id } = await api('manual/create', { title: $('#m-title').value, store: $('#m-store').value, price: $('#m-price').value, oldPrice: $('#m-old').value, coupon: $('#m-coupon').value, installments: $('#m-inst').value, freeShipping: $('#m-frete').checked, url: $('#m-link').value, image: manual.image, imageBase64: manual.imageBase64 });
+    toast('Oferta salva ✔'); if (andPublish) openPublish([id]); manual = {}; $('#m-form').innerHTML = ''; $('#m-url').value = '';
+  });
+}
+
+// ---------- Minhas Ofertas ----------
+async function pMinhas() {
+  const r = await api('feed?published=1&hours=720&limit=100');
+  return `<div class="card"><h2>Ofertas publicadas (30 dias)</h2>${r.rows.length ? `<table><tr><th>Quando</th><th>Produto</th><th>Loja</th><th>Preço</th><th>Vezes</th><th></th></tr>
+   ${r.rows.map((o) => `<tr><td>${dt(o.last_published_at)}</td><td>${esc(o.title)}</td><td>${esc(store(o.store))}</td><td>${brl(o.price)}</td><td>${o.published_count}</td><td><button class="btn sm" onclick="openPublish([${o.id}])">Publicar de novo</button></td></tr>`).join('')}</table>` : '<p class="muted">Nada publicado ainda.</p>'}</div>`;
+}
+
+// ---------- Cupons ----------
+async function pCupons() {
+  const list = await api('coupons');
+  return `<div class="card"><h2>Novo cupom</h2><div class="row"><select id="c-store">${storeOpts().map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input type="text" id="c-code" placeholder="CÓDIGO"><input type="text" id="c-desc" placeholder="Ex.: R$ 50 OFF acima de R$ 350"><input type="url" id="c-link" placeholder="Link (opcional)"><button class="btn" onclick="addCoupon()">Salvar</button></div>
+   <p class="muted">Os cupons que aparecem nos grupos monitorados (posts "Novo cupom…") entram aqui sozinhos.</p></div>
+   <div class="grid">${list.map((c) => `<div class="card" style="margin:0"><div class="meta" style="display:flex;justify-content:space-between"><b>${esc(store(c.store))}</b><span class="tag ${c.active ? 'ok' : ''}">${c.active ? 'ativo' : 'inativo'}</span></div>
+     <pre style="font-size:18px;font-weight:700;text-align:center;letter-spacing:.05em">${esc(c.code)}</pre><div class="muted">${esc(c.description || '')}</div><div class="muted">${esc(c.source_name || c.source || '')} · ${ago(c.created_at)}</div>
+     <div class="btns"><button class="btn sm" onclick="publishCoupon(${c.id})">Publicar</button><button class="btn ghost sm" onclick="navigator.clipboard.writeText('${esc(c.code)}');toast('Copiado')">Copiar</button><button class="btn ghost sm" onclick="toggleCoupon(${c.id})">${c.active ? 'Desativar' : 'Ativar'}</button><button class="btn ghost sm" onclick="delCoupon(${c.id})">✕</button></div></div>`).join('') || '<p class="muted">Nenhum cupom ainda.</p>'}</div>`;
+}
+async function addCoupon() { await guard(async () => { await api('coupons', { store: $('#c-store').value, code: $('#c-code').value, description: $('#c-desc').value, link: $('#c-link').value }); render(); }); }
+async function toggleCoupon(id) { const c = (await api('coupons')).find((x) => x.id === id); await api('coupons', { ...c, active: !c.active }); render(); }
+async function delCoupon(id) { await api('coupons/' + id, undefined, 'DELETE'); render(); }
+async function publishCoupon(id) {
+  const c = (await api('coupons')).find((x) => x.id === id);
+  const text = `🎟️ *CUPOM ${store(c.store).toUpperCase()}*\n\n${c.description ? c.description + '\n' : ''}Código: *${c.code}*${c.link ? '\n\n👉 ' + c.link : ''}`;
+  openMessage(text);
+}
+
+// ---------- Links ----------
+async function pLinks() {
+  const list = await api('links');
+  return `<div class="card"><h2>Links curtos</h2><p class="muted">Cada oferta publicada ganha um link ${esc(S.cfg.profile.shortBase || '(configure o endereço em Site, links e ajustes)')}/código. Os cliques são contados aqui.</p>
+   ${list.length ? `<table><tr><th>Link</th><th>Produto</th><th>Loja</th><th>Cliques</th><th>Criado</th></tr>${list.map((l) => `<tr><td><code>${esc(l.code)}</code></td><td>${esc(l.title || '')}</td><td>${esc(store(l.store))}</td><td><b>${l.clicks}</b></td><td>${dt(l.created_at)}</td></tr>`).join('')}</table>` : '<p class="muted">Nenhum link ainda.</p>'}</div>`;
+}
+
+// ---------- Enviar Mensagem ----------
+let msgImage = null;
+function openMessage(text = '') { location.hash = 'mensagem'; setTimeout(() => { const t = $('#msg-text'); if (t) t.value = text; }, 50); }
+function pMensagem() {
+  msgImage = null;
+  return `<div class="card"><h2>Mensagem avulsa</h2><p class="muted">Para avisos, cupons ou qualquer texto. Use *negrito*, _itálico_ e ~riscado~.</p>
+   <textarea id="msg-text" style="min-height:180px" placeholder="Escreva a mensagem…"></textarea>
+   <label>Imagem (opcional)</label><input type="file" accept="image/*" onchange="const f=this.files[0];if(f){const r=new FileReader();r.onload=()=>msgImage=r.result;r.readAsDataURL(f)}">
+   <label>Grupos</label>${groupPicker('msg-groups', [], { onlyAdmin: true })}
+   <div class="row"><div><label>Agendar (opcional)</label><input type="datetime-local" id="msg-at"></div></div>
+   <div class="btns"><button class="btn" onclick="sendMessage()">Colocar na fila</button></div></div>`;
+}
+async function sendMessage() {
+  await guard(async () => {
+    const at = $('#msg-at').value ? new Date($('#msg-at').value).getTime() : null;
+    const r = await api('message', { targets: pickedGroups('msg-groups'), text: $('#msg-text').value, at, imageBase64: msgImage });
+    toast(`${r.queued} envios na fila ✔`); $('#msg-text').value = '';
+  });
+}
+
+// ---------- Divulgador Automático ----------
+async function pDivulgador() {
+  await loadTemplates();
+  if (editing) return automationEditor();
+  const list = await api('automations');
+  S.automations = list;
+  return `<div class="card"><h2>Divulgador automático</h2><p class="muted">Escolhe sozinho a melhor oferta do Feed que passa nas suas regras e publica nos seus grupos, respeitando o intervalo e o horário. Prioridade: selo Imperdível → Excelente → Bom preço → maior desconto → mais nova.</p>
+   ${list.length ? `<div class="list">${list.map((a, i) => `<div class="item" onclick="editAutomation(${i})"><span class="tag ${a.enabled ? 'ok' : 'bad'}">${a.enabled ? 'ligado' : 'pausado'}</span><b>${esc(a.name)}</b><small>a cada ${a.config.intervalMin} min · ${a.config.targets.length} grupo(s)${a.last_post_at ? ' · último post ' + ago(a.last_post_at) : ''}</small></div>`).join('')}</div>` : '<p>Nenhum divulgador ainda.</p>'}
+   <div class="btns"><button class="btn" onclick="editAutomation(-1)">+ Criar divulgador</button></div></div>`;
+}
+function editAutomation(i) {
+  editing = i >= 0 ? structuredClone(S.automations[i]) : { name: 'Divulgador de games', enabled: true, config: structuredClone(S.state.defaultAutomation) };
+  render();
+}
+function automationEditor() {
+  const a = editing; const c = a.config;
+  const hours = (sel) => Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(sel) === h ? 'selected' : ''}>${String(h).padStart(2, '0')}h</option>`).join('');
+  const feedGroups = (S.state.wa.groups || []).filter((g) => (S.cfg.feedSources || []).includes(g.jid) || S.cfg.mirrors.some((m) => m.sources.includes(g.jid)));
+  return `<div class="card"><div class="btns" style="margin:0 0 8px"><button class="btn ghost sm" onclick="editing=null;render()">← Voltar</button></div>
+   <div class="row"><div><label>Nome</label><input type="text" id="a-name" value="${esc(a.name)}"></div><div><label>&nbsp;</label><label class="inline"><input type="checkbox" id="a-on" ${a.enabled ? 'checked' : ''}> Ligado</label></div></div>
+   <h3>Para onde vai</h3>${groupPicker('a-targets', c.targets, { onlyAdmin: true })}
+   <div class="row"><div><label>Template</label><select id="a-tpl">${tplOptions(c.templateId)}</select></div>
+    <div><label>&nbsp;</label><label class="inline"><input type="checkbox" id="a-site" ${c.site ? 'checked' : ''} ${S.cfg.wordpress?.enabled ? '' : 'disabled'}> Publicar também no site</label></div></div>
+   <h3>Quais ofertas</h3>
+   <label>Lojas (nenhuma marcada = todas as suas)</label>${chips('a-stores', storeOpts().filter(([k]) => S.state.configured.includes(k)), c.stores)}
+   <label>Categorias (nenhuma = todas)</label>${chips('a-cats', S.state.categories.map((x) => [x, x]), c.categories)}
+   <label class="inline"><input type="checkbox" id="a-games" ${c.onlyGames ? 'checked' : ''}> Só games, PC e hardware</label>
+   <label class="inline"><input type="checkbox" id="a-img" ${c.requireImage ? 'checked' : ''}> Só com foto</label>
+   <label class="inline"><input type="checkbox" id="a-search" ${c.includeSearchMatches ? 'checked' : ''}> Aceitar ofertas achadas pela busca por nome</label>
+   <label>Selos (nenhum = qualquer)</label>${chips('a-badges', [['imperdivel', 'Imperdível'], ['excelente', 'Excelente'], ['bom', 'Bom preço']], c.badges)}
+   <div class="row"><div><label>Desconto mínimo (%)</label><input type="number" id="a-mind" value="${esc(c.minDiscount)}"></div><div><label>Preço mínimo (R$)</label><input type="number" id="a-minp" value="${esc(c.minPrice)}"></div><div><label>Preço máximo (R$)</label><input type="number" id="a-maxp" value="${esc(c.maxPrice)}"></div></div>
+   <div class="row"><div><label>Palavras obrigatórias (uma por linha; vazio = qualquer)</label><textarea id="a-kw">${esc(c.keywords)}</textarea></div><div><label>Palavras bloqueadas</label><textarea id="a-block">${esc(c.blockedWords)}</textarea></div></div>
+   <label>Só destes grupos de origem (nenhum = todos os monitorados)</label>${chips('a-src', feedGroups.map((g) => [g.jid, g.subject]), c.sourceGroups)}
+   <h3>Ritmo</h3><div class="row"><div><label>Postar a cada (min)</label><input type="number" id="a-int" value="${c.intervalMin}"></div><div><label>Só ofertas de até (min atrás)</label><input type="number" id="a-age" value="${c.maxAgeMin}"></div>
+    <div><label class="inline"><input type="checkbox" id="a-win" ${c.window.enabled ? 'checked' : ''}> Só das</label><div class="row" style="grid-template-columns:1fr 1fr"><select id="a-from">${hours(c.window.from)}</select><select id="a-to">${hours(c.window.to)}</select></div></div></div>
+   <div class="btns"><button class="btn" onclick="saveAutomation()">Salvar</button><button class="btn sec" onclick="previewAuto()">Ver o que ele postaria agora</button>${a.id ? '<button class="btn danger" onclick="delAutomation()">Excluir</button>' : ''}</div>
+   <div id="a-prev"></div></div>`;
+}
+function readAutomation() {
+  return { id: editing.id, name: $('#a-name').value, enabled: $('#a-on').checked, config: {
+    targets: pickedGroups('a-targets'), templateId: $('#a-tpl').value || null, site: $('#a-site').checked,
+    stores: chipVals('a-stores'), categories: chipVals('a-cats'), onlyGames: $('#a-games').checked, requireImage: $('#a-img').checked, includeSearchMatches: $('#a-search').checked,
+    badges: chipVals('a-badges'), minDiscount: $('#a-mind').value, minPrice: $('#a-minp').value, maxPrice: $('#a-maxp').value,
+    keywords: $('#a-kw').value, blockedWords: $('#a-block').value, sourceGroups: chipVals('a-src'),
+    intervalMin: Number($('#a-int').value || 10), maxAgeMin: Number($('#a-age').value || 90), window: { enabled: $('#a-win').checked, from: Number($('#a-from').value), to: Number($('#a-to').value) },
+  } };
+}
+async function saveAutomation() { await guard(async () => { const a = readAutomation(); if (!a.config.targets.length) throw new Error('Escolha pelo menos um grupo de destino'); await api('automations', a); editing = null; toast('Salvo ✔'); render(); }); }
+async function delAutomation() { if (!confirm('Excluir este divulgador?')) return; await api('automations/' + editing.id, undefined, 'DELETE'); editing = null; render(); }
+async function previewAuto() {
+  const rows = await api('automations/preview', { config: readAutomation().config });
+  $('#a-prev').innerHTML = `<h3>Ofertas recentes e o que ele faria</h3>${rows.length ? `<table>${rows.map((r) => `<tr><td>${r.motivo ? '⛔' : '✅'}</td><td>${esc(r.title)}</td><td>${esc(store(r.store))}</td><td>${brl(r.price)}</td><td class="muted">${esc(r.motivo || 'postaria')}</td></tr>`).join('')}</table>` : '<p class="muted">Nenhuma oferta recente no Feed.</p>'}`;
+}
+
+// ---------- Espelhamento (editor da versão 1) ----------
+function pEspelhamento() {
+  if (editing) return mirrorEditor();
+  const list = S.cfg.mirrors.map((m, i) => `<div class="item" onclick="editMirror(${i})"><span class="tag ${m.enabled ? 'ok' : 'bad'}">${m.enabled ? 'ligado' : 'pausado'}</span><b>${esc(m.name)}</b><small>${m.sources.length} origem → ${m.targets.length} grupo(s) · ${m.stores.length} lojas</small></div>`).join('');
+  return `<div class="card"><h2>Espelhamento</h2><p class="muted">Copia tudo o que chega num grupo de origem para os seus grupos, na hora, trocando o link. Diferente do Divulgador, aqui não há escolha: se a oferta passar nos filtros e o link puder ser trocado, ela sai. As origens dos espelhamentos também entram no Feed.</p>
+   ${S.cfg.mirrors.length ? `<div class="list">${list}</div>` : '<p>Nenhum espelhamento ainda.</p>'}<div class="btns"><button class="btn" onclick="newMirror()">+ Criar espelhamento</button></div></div>`;
+}
+function newMirror() { editing = { idx: -1, m: structuredClone({ ...S.state.defaultMirror, name: 'Espelhamento ' + (S.cfg.mirrors.length + 1) }) }; render(); }
+function editMirror(i) { editing = { idx: i, m: structuredClone({ ...S.state.defaultMirror, ...S.cfg.mirrors[i] }) }; render(); }
+function mirrorEditor() {
+  const m = editing.m;
+  const hours = (sel) => Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(sel) === h ? 'selected' : ''}>${String(h).padStart(2, '0')}h</option>`).join('');
+  return `<div class="card"><div class="btns" style="margin:0 0 8px"><button class="btn ghost sm" onclick="editing=null;render()">← Voltar</button></div>
+   <div class="row"><div><label>Nome</label><input type="text" id="mi-name" value="${esc(m.name)}"></div><div><label>&nbsp;</label><label class="inline"><input type="checkbox" id="mi-on" ${m.enabled ? 'checked' : ''}> Ligado</label></div></div>
+   <h3>1. De onde vêm</h3>${groupPicker('mi-src', m.sources)}
+   <label>Esperar entre ofertas da mesma origem (min, 0 = sem espera)</label><input type="number" id="mi-int" value="${m.intervalMin}">
+   <h3>2. Para onde vão</h3>${groupPicker('mi-dst', m.targets, { onlyAdmin: true })}
+   <h3>3. Lojas</h3>${chips('mi-stores', storeOpts().filter(([k]) => S.state.configured.includes(k)), m.stores)}
+   <label class="inline"><input type="checkbox" id="mi-only" ${m.onlyStoreLinks ? 'checked' : ''}> Postar só ofertas dessas lojas</label>
+   <h3>4. Formato</h3>${chips('mi-media', [['original', 'Igual ao post (com foto)'], ['text', 'Só texto']], m.media, false)}
+   <label class="inline"><input type="checkbox" id="mi-prev" ${m.linkPreview ? 'checked' : ''}> Prévia do link quando for só texto</label>
+   <label class="inline"><input type="checkbox" id="mi-rp" ${m.noRepeatProduct ? 'checked' : ''}> Não repetir produto em 24h</label>
+   <label class="inline"><input type="checkbox" id="mi-rf" ${m.noRepeatPhoto ? 'checked' : ''}> Não repetir foto em 24h</label>
+   <label>@ de quem postou</label>${chips('mi-ment', [['replace', 'Trocar pelo meu'], ['remove', 'Só remover'], ['keep', 'Manter']], m.mentions, false)}
+   <label>Sites de quem postou</label>${chips('mi-sites', [['replace', 'Trocar pelo meu'], ['remove', 'Só remover'], ['keep', 'Manter']], m.sites, false)}
+   <h3>5. Horário</h3><label class="inline"><input type="checkbox" id="mi-win" ${m.window.enabled ? 'checked' : ''}> Só das</label><div class="row"><select id="mi-from">${hours(m.window.from)}</select><select id="mi-to">${hours(m.window.to)}</select></div>
+   <h3>6. Extras</h3><label>Rodapé</label><textarea id="mi-foot">${esc(m.footer)}</textarea>
+   <div class="row"><div><label>Palavras bloqueadas</label><textarea id="mi-block">${esc(m.blockedWords)}</textarea></div><div><label>Trocas de texto (uma por linha: de => para)</label><textarea id="mi-repl">${esc((m.replacements || []).map((r) => `${r.from} => ${r.to}`).join('\n'))}</textarea></div></div>
+   <div class="row"><input type="number" id="mi-minp" placeholder="Preço mínimo" value="${esc(m.filter.minPrice)}"><input type="number" id="mi-maxp" placeholder="Preço máximo" value="${esc(m.filter.maxPrice)}"><input type="number" id="mi-mind" placeholder="Desconto mínimo %" value="${esc(m.filter.minDiscount)}"></div>
+   <div class="btns"><button class="btn" onclick="saveMirror()">Salvar</button>${editing.idx >= 0 ? '<button class="btn danger" onclick="delMirror()">Excluir</button>' : ''}</div></div>
+   <div class="card"><h2>Testar</h2><p class="muted">Cole uma oferta como chega na origem. Nada é enviado.</p><textarea id="mi-test" style="min-height:120px"></textarea><div class="btns"><button class="btn sec" onclick="testMirror()">Testar</button></div><div id="mi-res"></div></div>`;
+}
+function readMirror() {
+  return { ...editing.m, name: $('#mi-name').value, enabled: $('#mi-on').checked, sources: pickedGroups('mi-src'), targets: pickedGroups('mi-dst'), intervalMin: Number($('#mi-int').value || 0),
+    stores: chipVals('mi-stores'), onlyStoreLinks: $('#mi-only').checked, media: chipVal('mi-media') || 'original', linkPreview: $('#mi-prev').checked, noRepeatProduct: $('#mi-rp').checked, noRepeatPhoto: $('#mi-rf').checked,
+    mentions: chipVal('mi-ment') || 'remove', sites: chipVal('mi-sites') || 'remove', window: { enabled: $('#mi-win').checked, from: Number($('#mi-from').value), to: Number($('#mi-to').value) },
+    footer: $('#mi-foot').value, blockedWords: $('#mi-block').value, filter: { minPrice: $('#mi-minp').value, maxPrice: $('#mi-maxp').value, minDiscount: $('#mi-mind').value },
+    replacements: $('#mi-repl').value.split('\n').map((l) => l.split('=>')).filter((p) => p[0]?.trim()).map(([f, t]) => ({ from: f.trim(), to: (t || '').trim() })) };
+}
+async function saveMirror() {
+  const m = readMirror();
+  if (!m.sources.length || !m.targets.length) return toast('Escolha origem e destino', true);
+  if (m.targets.some((t) => m.sources.includes(t))) return toast('Um grupo não pode ser origem e destino', true);
+  if (editing.idx >= 0) S.cfg.mirrors[editing.idx] = m; else S.cfg.mirrors.push(m);
+  await saveCfg(); editing = null; render();
+}
+async function delMirror() { if (!confirm('Excluir?')) return; S.cfg.mirrors.splice(editing.idx, 1); await saveCfg(); editing = null; render(); }
+async function testMirror() { $('#mi-res').innerHTML = '<p class="muted">Testando…</p>'; const r = await api('test', { text: $('#mi-test').value, mirror: readMirror() }); $('#mi-res').innerHTML = r.ok ? `<p class="tag ok">Sairia assim:</p><pre>${esc(r.text)}</pre>` : `<p class="tag bad">Não sairia: ${esc(r.reason)}</p>`; }
+
+// ---------- Fila ----------
+let queueTab = 'pendente';
+async function pFila() {
+  const rows = await api('queue' + (queueTab ? '?status=' + queueTab : ''));
+  const tabs = [['pendente', 'Pendentes'], ['enviada', 'Enviadas'], ['falha', 'Falhas'], ['', 'Todas']];
+  return `<div class="tabs">${tabs.map(([k, l]) => `<button class="${queueTab === k ? 'on' : ''}" onclick="queueTab='${k}';render()">${l}</button>`).join('')}</div>
+   <div class="card"><div class="btns" style="margin:0 0 10px"><button class="btn sec sm" onclick="render()">Atualizar</button><button class="btn danger sm" onclick="cancelAll()">Cancelar todas as pendentes</button></div>
+   ${rows.length ? `<table><tr><th>Quando</th><th>Grupo</th><th>Mensagem</th><th>Origem</th><th>Status</th><th></th></tr>${rows.map((q) => `<tr><td>${dt(q.sent_at || q.scheduled_at)}</td><td>${esc(groupName(q.target_jid))}</td>
+     <td>${esc((q.title || q.text).slice(0, 90))}</td><td class="muted">${esc(q.origin || '')}</td><td><span class="tag ${q.status === 'enviada' ? 'ok' : q.status === 'falha' ? 'bad' : q.status === 'pendente' ? 'info' : ''}">${q.status}</span>${q.last_error ? `<div class="muted">${esc(q.last_error)}</div>` : ''}</td>
+     <td>${q.status === 'pendente' ? `<button class="btn ghost sm" onclick="cancelQ(${q.id})">Cancelar</button>` : q.status === 'falha' ? `<button class="btn ghost sm" onclick="retryQ(${q.id})">Tentar de novo</button>` : ''}</td></tr>`).join('')}</table>` : '<p class="muted">Nada aqui.</p>'}</div>`;
+}
+async function cancelQ(id) { await api('queue/cancel', { ids: [id] }); render(); }
+async function cancelAll() { if (!confirm('Cancelar todos os envios pendentes?')) return; await api('queue/cancel', { all: true }); render(); }
+async function retryQ(id) { await api('queue/retry/' + id, {}); render(); }
+
+// ---------- WhatsApp e Grupos ----------
+function pWhatsapp() {
+  const w = S.state.wa;
+  const conn = w.status === 'conectado'
+    ? `<div class="card"><h2>WhatsApp conectado ✔</h2><p>Número <b>${esc(w.me?.id.split('@')[0])}</b> · ${w.groups.length} grupos (${w.groups.filter((g) => g.isAdmin).length} como admin).</p>
+       <div class="btns"><button class="btn sec" onclick="refreshGroups()">Atualizar grupos</button><button class="btn danger" onclick="waLogout()">Desconectar</button></div></div>`
+    : `<div class="card"><h2>Conecte o WhatsApp</h2><p class="muted">Use um número de WhatsApp Business só para os grupos. Ele funciona como "aparelho conectado".</p>
+       ${w.qr ? `<div class="qr"><img src="${w.qr}" width="260" height="260"></div><p>WhatsApp → <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b>. Depois de escanear, espere uns 10 segundos.</p>` : `<p>Gerando QR… (${esc(w.status)})</p>`}
+       <h3>Ou com código</h3><div class="row" style="grid-template-columns:1fr auto"><input type="text" id="phone" placeholder="5562999999999"><button class="btn sec" onclick="pair()">Gerar código</button></div>
+       ${w.pairingCode ? `<p>Código: <b style="font-size:22px;letter-spacing:3px">${esc(w.pairingCode)}</b></p>` : ''}</div>`;
+  const fs = new Set(S.cfg.feedSources || []);
+  const groups = w.groups || [];
+  return conn + (groups.length ? `<div class="card"><h2>Grupos</h2><p class="muted">Marque <b>Monitorar no Feed</b> nos grupos de onde vêm ofertas (ex.: Desconto em Games). Tudo o que for postado neles entra no Feed. Os grupos marcados como admin são os que o robô pode usar como destino.</p>
+     <input type="text" placeholder="Buscar grupo…" oninput="filterRows(this)"><table id="g-table"><tr><th>Grupo</th><th>Membros</th><th>Admin</th><th>Monitorar no Feed</th></tr>
+     ${groups.map((g) => `<tr data-name="${esc(g.subject.toLowerCase())}"><td>${esc(g.subject)}</td><td>${g.size}</td><td>${g.isAdmin ? '✔' : ''}</td><td><input type="checkbox" ${fs.has(g.jid) ? 'checked' : ''} onchange="toggleFeedSource('${g.jid}',this.checked)"></td></tr>`).join('')}</table></div>
+   <div class="card"><h2>Listas de disparo</h2><p class="muted">Atalhos para escolher vários grupos de uma vez na hora de publicar.</p>
+     ${(S.cfg.lists || []).map((l, i) => `<div class="item"><b>${esc(l.name)}</b><small>${l.jids.length} grupos</small><button class="btn ghost sm" onclick="delList(${i})">✕</button></div>`).join('')}
+     <h3>Nova lista</h3><input type="text" id="l-name" placeholder="Nome da lista">${groupPicker('l-groups', [], { onlyAdmin: true })}<div class="btns"><button class="btn sec" onclick="addList()">Criar lista</button></div></div>` : '');
+}
+function filterRows(inp) { const q = inp.value.toLowerCase(); document.querySelectorAll('#g-table tr[data-name]').forEach((r) => (r.style.display = r.dataset.name.includes(q) ? '' : 'none')); }
+async function toggleFeedSource(jid, on) { const s = new Set(S.cfg.feedSources || []); on ? s.add(jid) : s.delete(jid); S.cfg.feedSources = [...s]; await saveCfg(on ? 'Monitorando no Feed ✔' : 'Removido do Feed'); }
+async function addList() { const jids = pickedGroups('l-groups'); if (!$('#l-name').value || !jids.length) return toast('Dê um nome e escolha grupos', true); S.cfg.lists = [...(S.cfg.lists || []), { name: $('#l-name').value, jids }]; await saveCfg(); render(); }
+async function delList(i) { S.cfg.lists.splice(i, 1); await saveCfg(); render(); }
+async function waLogout() { if (!confirm('Desconectar este número?')) return; await api('wa/logout', {}); setTimeout(async () => { await refreshState(); render(); }, 2000); }
+async function pair() { await guard(async () => { await api('pairing', { phone: $('#phone').value }); await refreshState(); render(); }); }
+
+// ---------- Programas de Afiliado ----------
+const CRED = {
+  mercadolivre: { title: 'Mercado Livre', help: 'Sem API pública: o robô usa a sessão da sua conta. Com o ML aberto e logado no Chrome, abra a extensão Cookie-Editor → Export → Header String (ou JSON) e cole abaixo. Trate como senha.', fields: [['cookie', 'Cookie da sessão', 'password'], ['tag', 'Etiqueta (opcional)']] },
+  amazon: { title: 'Amazon', help: 'Sua tag de associado. Cadastre o grupo do WhatsApp como canal na conta de Associado.', fields: [['tag', 'Tag de afiliado']] },
+  shopee: { title: 'Shopee', help: 'App ID e Secret da Shopee Affiliate Open Platform (affiliate.shopee.com.br → Open API). Também libera o garimpo da Shopee no Feed.', fields: [['appId', 'App ID'], ['secret', 'Secret', 'password'], ['subId', 'Sub ID (opcional)']] },
+  aliexpress: { title: 'AliExpress', help: 'App Key, App Secret e Tracking ID do AliExpress Portals.', fields: [['appKey', 'App Key'], ['appSecret', 'App Secret', 'password'], ['trackingId', 'Tracking ID']] },
+  awin: { title: 'Awin', help: 'ID de publisher e token da API (Awin → Toolbox → API Credentials). As lojas aprovadas entram sozinhas.', fields: [['publisherId', 'ID de publisher'], ['token', 'Token da API', 'password'], ['overrides', 'Lojas extras (dominio.com.br=ID)', 'textarea']] },
+  magalu: { title: 'Magalu', help: 'Nome da sua loja no Magazine Você.', fields: [['store', 'Nome da loja']] },
+};
+function pLojas() {
+  const modes = S.cfg.linkModes || {};
+  return Object.entries(CRED).map(([k, c]) => `<div class="card"><h2>${c.title} ${S.state.configured.includes(k) ? '<span class="tag ok">configurada</span>' : '<span class="tag warn">não configurada</span>'}</h2>
+    <p class="muted">${c.help}</p>${c.fields.map(([f, l, t]) => `<label>${l}</label>${t === 'textarea' ? `<textarea data-k="${k}" data-f="${f}">${esc(S.cfg.credentials[k][f])}</textarea>` : `<input type="${t || 'text'}" data-k="${k}" data-f="${f}" value="${esc(S.cfg.credentials[k][f])}" autocomplete="off">`}`).join('')}
+    <label>Link no grupo</label><select data-mode="${k}"><option value="curto" ${(modes[k] || (k === 'amazon' ? 'direto' : 'curto')) === 'curto' ? 'selected' : ''}>Curto, com o meu domínio${k === 'amazon' ? ' (abre página com botão)' : ''}</option><option value="direto" ${(modes[k] || (k === 'amazon' ? 'direto' : 'curto')) === 'direto' ? 'selected' : ''}>Direto da loja</option></select>
+    <div class="btns"><button class="btn" onclick="saveCreds()">Salvar</button></div></div>`).join('');
+}
+async function saveCreds() {
+  document.querySelectorAll('[data-k]').forEach((el) => { S.cfg.credentials[el.dataset.k][el.dataset.f] = el.value.trim(); });
+  S.cfg.linkModes = S.cfg.linkModes || {}; document.querySelectorAll('[data-mode]').forEach((el) => { S.cfg.linkModes[el.dataset.mode] = el.value; });
+  await saveCfg(); render();
+}
+
+// ---------- Templates ----------
+const VARS = ['{produto}', '{loja}', '{preco}', '{preco_original}', '{desconto}', '{desconto_txt}', '{cupom}', '{parcelamento}', '{frete}', '{link}', '{cta}', '{categoria}'];
+async function pTemplates() {
+  await loadTemplates();
+  const t = editing || S.templates[0];
+  return `<div class="row" style="grid-template-columns:260px 1fr;align-items:start"><div class="card"><h2>Templates</h2><div class="list">${S.templates.map((x) => `<div class="item" onclick="editing=${JSON.stringify(x).replace(/"/g, '&quot;')};render()"><b>${esc(x.name)}</b><small>${x.is_default ? 'padrão' : x.store ? store(x.store) : ''}</small></div>`).join('')}</div>
+   <div class="btns"><button class="btn sec" onclick="editing={name:'Novo template',body:'*{produto}* ({loja})\\n🔥 Por {preco}\\n👉 {link}'};render()">+ Novo</button></div></div>
+   <div class="card"><label>Nome</label><input type="text" id="t-name" value="${esc(t.name)}">
+    <label>Texto</label><textarea id="t-body" style="min-height:240px" oninput="tplPrev()">${esc(t.body)}</textarea>
+    <p class="muted">Variáveis: ${VARS.map((v) => `<code style="cursor:pointer" onclick="insertVar('${v}')">${v}</code>`).join(' ')}. Linha com variável vazia some sozinha (ex.: sem cupom, a linha do cupom não aparece). {cta} vira "MENOR PREÇO JÁ VISTO" etc. conforme o selo.</p>
+    <div class="row"><div><label>Só para a loja</label><select id="t-store"><option value="">Todas</option>${storeOpts().map(([k, l]) => `<option value="${k}" ${t.store === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div><label>&nbsp;</label><label class="inline"><input type="checkbox" id="t-def" ${t.is_default ? 'checked' : ''}> Template padrão</label></div></div>
+    <div class="btns"><button class="btn" onclick="saveTpl(${t.id || 'null'})">Salvar</button>${t.id ? `<button class="btn danger" onclick="delTpl(${t.id})">Excluir</button>` : ''}</div>
+    <h3>Prévia</h3><pre id="t-prev"></pre></div></div>`;
+}
+function insertVar(v) { const ta = $('#t-body'); const p = ta.selectionStart; ta.value = ta.value.slice(0, p) + v + ta.value.slice(p); ta.focus(); tplPrev(); }
+function tplPrev() {
+  const sample = { produto: 'Controle DualSense Branco PS5', loja: 'Mercado Livre', preco: 'R$ 379,90', preco_original: 'R$ 499,90', desconto: '24%', desconto_txt: '(-24%)', cupom: 'GAMER10', parcelamento: 'Em até 10x sem juros', frete: 'Frete grátis', link: 'https://www.gamespromo.com.br/r/Ab12Cd', cta: '🚨 *MENOR PREÇO JÁ VISTO!*', categoria: 'Periféricos' };
+  const el = $('#t-prev'); if (!el) return;
+  el.textContent = $('#t-body').value.split('\n').map((l) => l.replace(/\{(\w+)\}/g, (m, k) => sample[k] ?? m)).join('\n');
+}
+async function saveTpl(id) { await guard(async () => { S.templates = await api('templates', { id, name: $('#t-name').value, body: $('#t-body').value, store: $('#t-store').value, is_default: $('#t-def').checked }); editing = null; toast('Salvo ✔'); render(); }); }
+async function delTpl(id) { if (!confirm('Excluir template?')) return; await guard(async () => { await api('templates/' + id, undefined, 'DELETE'); editing = null; render(); }); }
+
+// ---------- Site, links e ajustes ----------
+function pSite() {
+  const p = S.cfg.profile; const w = S.cfg.wordpress || {}; const s = S.cfg.sending;
+  return `<div class="card"><h2>Links com o seu domínio</h2><label>Endereço base dos links curtos</label><input type="url" id="s-short" value="${esc(p.shortBase)}" placeholder="https://www.gamespromo.com.br/r">
+    <p class="muted">Cada oferta vira algo como gamespromo.com.br/r/Ab12Cd, com contagem de cliques. Em Programas de Afiliado você escolhe, por loja, se o link sai curto ou direto.</p></div>
+   <div class="card"><h2>Publicar no site (WordPress)</h2><label class="inline"><input type="checkbox" id="w-on" ${w.enabled ? 'checked' : ''}> Ligado</label>
+    <div class="row"><div><label>Endereço do site</label><input type="url" id="w-url" value="${esc(w.url)}"></div><div><label>Usuário do WordPress</label><input type="text" id="w-user" value="${esc(w.user)}" placeholder="gp-editor"></div></div>
+    <label>Senha de aplicativo</label><input type="password" id="w-pass" value="${esc(w.appPassword)}" autocomplete="off"><p class="muted">No WordPress: Usuários → Perfil → Senhas de aplicativo → nome "robo" → copie e cole aqui.</p>
+    <div class="row"><div><label>As ofertas entram</label><select id="w-status"><option value="publish" ${w.status !== 'draft' ? 'selected' : ''}>Publicadas</option><option value="draft" ${w.status === 'draft' ? 'selected' : ''}>Como rascunho</option></select></div></div>
+    <label>Campos do tema (avançado)</label><textarea id="w-meta" style="font-family:monospace">${esc(w.metaMap)}</textarea></div>
+   <div class="card"><h2>Seus dados</h2><div class="row"><div><label>@ do Instagram</label><input type="text" id="p-insta" value="${esc(p.instagram)}"></div><div><label>Seu site (para trocar sites de outros)</label><input type="text" id="p-site" value="${esc(p.site)}"></div></div>
+    <label>Chamada padrão ({cta}) quando a oferta não tem selo</label><input type="text" id="p-cta" value="${esc(p.defaultCta)}" placeholder="Ex.: 🎮 Achado gamer do dia"></div>
+   <div class="card"><h2>Ritmo de envio</h2><div class="row"><div><label>Espera mínima entre mensagens (s)</label><input type="number" id="s-min" value="${s.minDelaySec}"></div><div><label>Espera máxima (s)</label><input type="number" id="s-max" value="${s.maxDelaySec}"></div></div>
+    <p class="muted">Uma espera aleatória entre envios ajuda a não parecer robô para o WhatsApp.</p></div>
+   <div class="btns"><button class="btn" onclick="saveSite()">Salvar tudo</button></div>`;
+}
+async function saveSite() {
+  Object.assign(S.cfg.profile, { shortBase: $('#s-short').value.trim().replace(/\/$/, ''), instagram: $('#p-insta').value.trim(), site: $('#p-site').value.trim(), defaultCta: $('#p-cta').value });
+  S.cfg.wordpress = { enabled: $('#w-on').checked, url: $('#w-url').value.trim(), user: $('#w-user').value.trim(), appPassword: $('#w-pass').value.trim(), status: $('#w-status').value, metaMap: $('#w-meta').value };
+  Object.assign(S.cfg.sending, { minDelaySec: Number($('#s-min').value), maxDelaySec: Number($('#s-max').value) });
+  await saveCfg();
+}
+
+// ---------- Ferramentas ----------
+async function pFerramentas() {
+  const log = await api('log');
+  return `<div class="card"><h2>Converter links</h2><textarea id="cv" placeholder="Cole um ou vários links"></textarea><div class="btns"><button class="btn" onclick="convert()">Converter</button></div><div id="cv-res"></div></div>
+   <div class="card"><h2>Registro de eventos</h2>${log.length ? `<table>${log.map((l) => `<tr><td>${dt(l.at)}</td><td>${esc(l.kind)}</td><td>${esc(l.message)}</td></tr>`).join('')}</table>` : '<p class="muted">Nada registrado.</p>'}</div>`;
+}
+async function convert() {
+  $('#cv-res').innerHTML = '<p class="muted">Convertendo…</p>';
+  const r = await api('convert', { urls: $('#cv').value });
+  $('#cv-res').innerHTML = r.map((x) => `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><div class="muted">${esc(x.original)}</div>${x.error ? `<span class="tag bad">${esc(x.error)}</span>` : x.url ? `<span class="tag ok">${esc(store(x.store))}</span> <b>${esc(x.url)}</b>` : `<span class="tag warn">loja não suportada (${esc(x.finalUrl)})</span>`}</div>`).join('');
+}
+
+// ---------- Roteador ----------
+const PAGES = { inicio: pInicio, feed: pFeed, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, site: pSite, ferramentas: pFerramentas };
+async function render() {
+  const fn = PAGES[page] || pInicio;
+  const nav = NAV.find((n) => n[0] === page) || (page === 'shopee' ? [0, 0, 'Feed de Ofertas · Shopee'] : NAV[0]);
+  $('#page-title').textContent = nav[2];
+  try { $('#main').innerHTML = await fn(); } catch (e) { $('#main').innerHTML = `<div class="card"><p class="tag bad">${esc(e.message)}</p></div>`; }
+  if (page === 'templates') tplPrev();
+}
+
+(async () => {
+  renderNav();
+  await refreshState();
+  S.cfg = await api('config');
+  await render();
+  setInterval(async () => {
+    const before = S.state?.wa.status + S.state?.wa.qr;
+    await refreshState().catch(() => {});
+    if (page === 'whatsapp' && before !== S.state.wa.status + S.state.wa.qr) render();
+  }, 5000);
+})();
