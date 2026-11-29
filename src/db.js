@@ -96,6 +96,7 @@ addColumn('offers', 'bundle_key', 'TEXT'); // ofertas que vieram juntas num post
 addColumn('offers', 'list_label', 'TEXT'); // nome curto do item dentro da lista ("Digital + 2 Jogos")
 addColumn('offers', 'wp_post_id', 'INTEGER'); // oferta já publicada no site (não duplica)
 addColumn('offers', 'wp_link', 'TEXT');
+addColumn('offers', 'photo_ok', 'INTEGER DEFAULT 0'); // foto do post é a foto da loja (prévia de link direto da loja)
 db.exec(`
 CREATE TABLE IF NOT EXISTS cta_lists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ctas (id INTEGER PRIMARY KEY AUTOINCREMENT, list_id INTEGER, text TEXT NOT NULL, store TEXT);

@@ -186,7 +186,7 @@ export async function publishOffer(offerId, { targets = [], templateId, at, orig
 // Foto que veio do grupo de origem: por padrão não usamos (costuma ter a marca/QR code de outro grupo).
 // Fica a foto da loja (image_url); sem ela, a arte com cabeçalho ou a prévia do link.
 export function photoPolicy(offer, imgCfg = getConfig().images || {}) {
-  if (offer.source === 'grupo' && imgCfg.groupPhoto !== 'usar' && offer.image_path) return { ...offer, image_path: null };
+  if (offer.source === 'grupo' && imgCfg.groupPhoto !== 'usar' && offer.image_path && !offer.photo_ok) return { ...offer, image_path: null };
   return offer;
 }
 

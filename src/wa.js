@@ -9,6 +9,7 @@ import makeWASocket, {
   jidNormalizedUser, areJidsSameUser,
 } from 'baileys';
 import { DATA_DIR } from './store.js';
+import { detectStore, isShortener } from './links.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'whatsapp-auth');
 const logger = pino({ level: process.env.WA_LOG_LEVEL || 'warn' });
@@ -167,16 +168,32 @@ export class WhatsApp {
     // Muitos grupos postam a foto como "prévia do link" (texto com imagem em cima), não como foto.
     // Usamos só a miniatura que já vem dentro da mensagem (poucos KB, sem baixar nada), para mostrar no Feed
     // enquanto o link da loja não é encontrado. Com o link da loja, o Feed passa a mostrar a foto da própria loja.
+    // Se a prévia é de um link direto da loja (meli.la, amzn.to, shopee...), a imagem é a foto da própria loja:
+    // aí baixa em boa qualidade e trata como foto normal (vale para o Feed, publicar e espelhar).
     let fromPreview = false;
+    let storePreview = false;
     const ext = m.extendedTextMessage;
-    if (!mediaType && ext?.jpegThumbnail?.length) {
+    if (!mediaType && (ext?.jpegThumbnail?.length || ext?.thumbnailDirectPath)) {
+      const pv = String(ext.matchedText || ext.canonicalUrl || '');
+      let pvUrl = null;
+      try { pvUrl = pv ? new URL(/^https?:/.test(pv) ? pv : 'https://' + pv).toString() : null; } catch { pvUrl = null; }
+      storePreview = !!pvUrl && !!(detectStore(pvUrl) || (isShortener(pvUrl) && /meli\.la|amzn|link\.amazon|shope|aliexpress|magalu/i.test(pvUrl)));
       mediaType = 'image';
-      fromPreview = true;
+      fromPreview = !storePreview;
       if (ext.thumbnailSha256) imageHash = Buffer.from(ext.thumbnailSha256).toString('hex');
-      const small = Buffer.from(ext.jpegThumbnail);
-      getMedia = async () => small;
+      const small = ext.jpegThumbnail?.length ? Buffer.from(ext.jpegThumbnail) : null;
+      getMedia = async () => {
+        if (storePreview && ext.thumbnailDirectPath && ext.mediaKey) {
+          try {
+            const buf = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: this.sock.updateMediaMessage });
+            if (buf?.length) return buf;
+          } catch { /* usa a miniatura */ }
+        }
+        if (small) return small;
+        throw new Error('prévia sem imagem');
+      };
     }
-    await this.onGroupMessage({ source: jid, text, mediaType, getMedia, imageHash, fromPreview, raw: msg });
+    await this.onGroupMessage({ source: jid, text, mediaType, getMedia, imageHash, fromPreview, storePreview, raw: msg });
   }
 
   async sendToGroup(jid, { text, image, video, linkPreview }) {

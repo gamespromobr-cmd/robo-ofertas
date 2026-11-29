@@ -3,7 +3,7 @@ import { WhatsApp } from './wa.js';
 import { Mirrorer } from './mirror.js';
 import { createServer } from './server.js';
 import { getConfig } from './store.js';
-import { ingestMessage, recategorizeOld } from './feed.js';
+import { ingestMessage, recategorizeOld, backfillAmazonPhotos } from './feed.js';
 import { QueueWorker } from './publish.js';
 import { AutomationRunner } from './automations.js';
 import { cleanup } from './db.js';
@@ -35,6 +35,7 @@ mirrorer = new Mirrorer({ sendToGroup: (jid, payload) => wa.sendToGroup(jid, pay
 
 setAlertSender(wa);
 recategorizeOld();
+backfillAmazonPhotos();
 const app = createServer({ wa });
 app.listen(PORT, HOST, () => console.log(`[painel] ouvindo em http://${HOST}:${PORT}${process.env.BASE_PATH || ''}/`));
 

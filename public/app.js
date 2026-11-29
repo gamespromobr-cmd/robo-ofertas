@@ -73,14 +73,16 @@ function renderNav() {
 // "Mandar pro robô": o favorito do navegador volta para cá com #link=<endereço da página da loja>
 async function takeLinkFromHash() {
   if (!location.hash.startsWith('#link=')) return false;
-  const url = decodeURIComponent(location.hash.slice(6));
+  const [rawUrl, rawImg = ''] = location.hash.slice(6).split('&img=');
+  const url = decodeURIComponent(rawUrl);
+  const image = decodeURIComponent(rawImg);
   let pend = null;
   try { pend = JSON.parse(localStorage.getItem('pendingLink') || 'null'); } catch {}
   history.replaceState(null, '', location.pathname + '#feed');
   page = 'feed';
   if (pend && Date.now() - pend.at < 2 * 3600000) {
     try {
-      const o = await api(`offer/${pend.id}/link`, { url });
+      const o = await api(`offer/${pend.id}/link`, { url, image });
       localStorage.removeItem('pendingLink');
       toast(o.status === 'ok' ? `Link salvo: "${(pend.title || '').slice(0, 40)}" pronta para publicar ✔` : 'Link salvo, mas essa loja não está nos seus programas de afiliado', o.status !== 'ok');
     } catch (e) { toast(e.message, true); }
@@ -89,7 +91,7 @@ async function takeLinkFromHash() {
   }
   return true;
 }
-const BOOKMARKLET = () => `javascript:location.href='${location.origin}${location.pathname}#link='+encodeURIComponent(location.href)`;
+const BOOKMARKLET = () => `javascript:(function(){var m=document.querySelector('meta[property=\\'og:image\\']');location.href='${location.origin}${location.pathname}#link='+encodeURIComponent(location.href)+'&img='+encodeURIComponent(m?m.content:'')})()`;
 function openOriginal(id) {
   const o = (S.feedRows || []).find((x) => x.id === id); if (!o) return;
   const urls = JSON.parse(o.original_url || '[]').filter((u) => !/chat\.whatsapp|wa\.me|t\.me\/|instagram|godg\.me/i.test(u));

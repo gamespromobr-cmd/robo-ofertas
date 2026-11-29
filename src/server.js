@@ -187,6 +187,8 @@ export function createServer({ wa }) {
   r.post('/api/offer/:id/link', h(async (req) => {
     let url = String(req.body.url || '').trim();
     if (!/^https?:\/\//.test(url)) throw new Error('cole um link começando com http');
+    const img = String(req.body.image || '').trim();
+    if (/^https:\/\/[^\s"'<>]+$/.test(img)) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(img.slice(0, 600), req.params.id);
     const cfg = getConfig();
     const awinMap = await awinDomains(cfg.credentials.awin);
     let store = detectStore(url, new Set(awinMap.keys()));

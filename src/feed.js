@@ -137,7 +137,7 @@ export async function resolveOffer(offerId) {
 // Achou a foto da loja (endereço da imagem, sem baixar): a cópia da foto do grupo não serve mais
 function dropGroupPhoto(offerId) {
   if (getConfig().images?.groupPhoto === 'usar') return;
-  const o = db.prepare("SELECT image_path FROM offers WHERE id = ? AND source = 'grupo'").get(offerId);
+  const o = db.prepare("SELECT image_path FROM offers WHERE id = ? AND source = 'grupo' AND COALESCE(photo_ok, 0) = 0").get(offerId);
   if (!o?.image_path) return;
   db.prepare('UPDATE offers SET image_path = NULL WHERE id = ?').run(offerId);
   const still = db.prepare('SELECT 1 FROM offers WHERE image_path = ?').get(o.image_path);
@@ -146,8 +146,15 @@ function dropGroupPhoto(offerId) {
 
 // Foto da própria loja (a foto que vem do grupo de origem costuma ter a marca e o QR code de outro grupo)
 export async function fillStorePhoto(offerId) {
-  const o = db.prepare('SELECT id, image_url, product_url FROM offers WHERE id = ?').get(offerId);
+  const o = db.prepare('SELECT id, image_url, product_url, store FROM offers WHERE id = ?').get(offerId);
   if (!o || o.image_url || !o.product_url) return;
+  // Amazon: a foto sai direto pelo código do produto (ASIN), sem abrir a página
+  const asin = o.store === 'amazon' && amazonAsin(o.product_url);
+  if (asin) {
+    db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(`https://m.media-amazon.com/images/P/${asin}.01._SL500_.jpg`, offerId);
+    dropGroupPhoto(offerId);
+    return;
+  }
   try {
     const info = await fetchProductInfo(o.product_url);
     if (info?.image && /^https?:\/\//.test(info.image)) {
@@ -174,7 +181,7 @@ async function pump() {
   busy = false;
 }
 
-export async function ingestMessage({ source, sourceName, text, getMedia, mediaType }) {
+export async function ingestMessage({ source, sourceName, text, getMedia, mediaType, storePreview }) {
   if (!text || text.length < 15) return null;
   const coupon = parseCouponOnly(text);
   if (coupon) {
@@ -223,7 +230,7 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
       if (buf && buf.length < 5 * 1024 * 1024) {
         const file = `${id.id}.jpg`;
         fs.writeFileSync(path.join(IMAGES_DIR, file), buf);
-        db.prepare('UPDATE offers SET image_path = ? WHERE id = ?').run(file, id.id);
+        db.prepare('UPDATE offers SET image_path = ?, photo_ok = ? WHERE id = ?').run(file, storePreview ? 1 : 0, id.id);
       }
     } catch (e) {
       logEvent('feed', 'falha ao baixar foto', { id: id.id, error: e.message });
@@ -307,6 +314,16 @@ export function recategorizeOld() {
   for (const r of rows) {
     const { category, isGames } = categorize(r.title || '');
     db.prepare('UPDATE offers SET category = ?, is_games = ? WHERE id = ?').run(category, isGames ? 1 : 0, r.id);
+  }
+  return rows.length;
+}
+
+// Ofertas da Amazon antigas sem foto: preenche pela foto do ASIN (não abre página nenhuma)
+export function backfillAmazonPhotos() {
+  const rows = db.prepare("SELECT id, product_url FROM offers WHERE store = 'amazon' AND image_url IS NULL AND product_url IS NOT NULL").all();
+  for (const r of rows) {
+    const asin = amazonAsin(r.product_url);
+    if (asin) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(`https://m.media-amazon.com/images/P/${asin}.01._SL500_.jpg`, r.id);
   }
   return rows.length;
 }
