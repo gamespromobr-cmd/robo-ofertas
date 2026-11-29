@@ -70,7 +70,35 @@ function renderNav() {
   $('#nav').innerHTML = NAV.map((n) => n[0] === '§' ? `<div class="sec">${n[1]}</div>`
     : `<a href="#${n[0]}" data-p="${n[0]}" class="${n[0] === page ? 'on' : ''}"><span class="ic">${n[1]}</span>${n[2]}${n[0] === 'fila' ? '<span class="badge"></span>' : ''}</a>`).join('');
 }
-window.addEventListener('hashchange', () => { page = location.hash.slice(1) || 'inicio'; editing = null; document.body.classList.remove('nav-open'); renderNav(); render(); });
+// "Mandar pro robô": o favorito do navegador volta para cá com #link=<endereço da página da loja>
+async function takeLinkFromHash() {
+  if (!location.hash.startsWith('#link=')) return false;
+  const url = decodeURIComponent(location.hash.slice(6));
+  let pend = null;
+  try { pend = JSON.parse(localStorage.getItem('pendingLink') || 'null'); } catch {}
+  history.replaceState(null, '', location.pathname + '#feed');
+  page = 'feed';
+  if (pend && Date.now() - pend.at < 2 * 3600000) {
+    try {
+      const o = await api(`offer/${pend.id}/link`, { url });
+      localStorage.removeItem('pendingLink');
+      toast(o.status === 'ok' ? `Link salvo: "${(pend.title || '').slice(0, 40)}" pronta para publicar ✔` : 'Link salvo, mas essa loja não está nos seus programas de afiliado', o.status !== 'ok');
+    } catch (e) { toast(e.message, true); }
+  } else {
+    toast('Nenhuma oferta esperando link. Use "Abrir link do grupo" no card antes.', true);
+  }
+  return true;
+}
+const BOOKMARKLET = () => `javascript:location.href='${location.origin}${location.pathname}#link='+encodeURIComponent(location.href)`;
+function openOriginal(id) {
+  const o = (S.feedRows || []).find((x) => x.id === id); if (!o) return;
+  const urls = JSON.parse(o.original_url || '[]').filter((u) => !/chat\.whatsapp|wa\.me|t\.me\/|instagram|godg\.me/i.test(u));
+  if (!urls.length) return toast('Essa oferta veio sem link', true);
+  try { localStorage.setItem('pendingLink', JSON.stringify({ id, at: Date.now(), title: o.title })); } catch {}
+  window.open(urls[0], '_blank', 'noopener');
+  toast('Na página do produto, clique no favorito "📌 Mandar pro robô"');
+}
+window.addEventListener('hashchange', async () => { if (await takeLinkFromHash()) { renderNav(); return render(); } page = location.hash.slice(1) || 'inicio'; editing = null; document.body.classList.remove('nav-open'); renderNav(); render(); });
 
 // ---------- Componentes ----------
 function groupPicker(id, selected = [], { onlyAdmin = false } = {}) {
@@ -198,7 +226,7 @@ function offerCard(o, { selectable = true, isNew = false } = {}) {
    <div class="acts">
     ${o.product_url ? `<a class="btn ghost sm" href="${esc(o.product_url)}" target="_blank" rel="noopener">Abrir na loja</a>` : ''}
     ${o.status === 'ok' ? `<button class="btn sm" onclick="openPublish([${o.id}])">Publicar</button>`
-      : o.status === 'sem_link' || o.status === 'erro' ? `<a class="btn ghost sm" href="${esc(storeSearchUrl(o))}" target="_blank" rel="noopener" title="Procurar o produto na loja">🔎</a><button class="btn sm" onclick="pasteLink(${o.id})">Colar link</button>` : ''}
+      : o.status === 'sem_link' || o.status === 'erro' ? `${JSON.parse(o.original_url || '[]').length ? `<button class="btn sm" title="Abre o link do grupo no seu navegador; na página do produto, use o favorito Mandar pro robô" onclick="openOriginal(${o.id})">↗ Abrir link do grupo</button>` : ''}<a class="btn ghost sm" href="${esc(storeSearchUrl(o))}" target="_blank" rel="noopener" title="Procurar o produto na loja">🔎</a><button class="btn ghost sm" onclick="pasteLink(${o.id})">Colar</button>` : ''}
     <button class="btn ghost sm" title="Ignorar" onclick="ignoreOffer(${o.id})">✕</button>
    </div></div>`;
 }
@@ -220,6 +248,7 @@ function pasteLink(id) {
    ${o.title ? `<p><b>${esc(o.title)}</b>${o.price ? ' · ' + brl(o.price) : ''}</p>` : ''}
    <ol class="muted" style="padding-left:18px;margin:8px 0"><li>Clique em <b>Procurar na loja</b> (abre a busca numa aba nova).</li><li>Abra o produto certo e copie o endereço da página (ou o link da SiteStripe).</li><li>Cole aqui e salve: o robô troca pelo seu link de afiliado.</li></ol>
    ${o.title ? `<a class="btn sec" href="${esc(storeSearchUrl(o))}" target="_blank" rel="noopener">🔎 Procurar na ${esc(store(o.store) || 'loja')}</a>` : ''}
+   <p class="muted">Mais rápido: arraste este botão para a barra de favoritos → <a class="btn sec sm" href="${BOOKMARKLET()}" onclick="toast('Arraste para a barra de favoritos');return false">📌 Mandar pro robô</a>. Depois é só clicar em <b>↗ Abrir link do grupo</b> no card e, na página do produto, clicar no favorito.</p>
    <label>Link do produto</label><input type="url" id="pl-url" placeholder="https://..." onkeydown="if(event.key==='Enter')savePaste(${id})"><div class="btns"><button class="btn" onclick="savePaste(${id})">Salvar</button><button class="btn ghost" onclick="closeModal()">Cancelar</button></div>`);
   $('#pl-url').focus();
 }
@@ -250,7 +279,8 @@ async function loadFeedGrid() {
   const prevMax = feedSeenMax;
   feedSeenMax = Math.max(feedSeenMax, ...r.rows.map((o) => o.created_at), 0);
   const fresh = prevMax ? r.rows.filter((o) => o.created_at > prevMax).length : 0;
-  g.innerHTML = `<p class="muted">${r.total} ofertas${fresh ? ` · <b style="color:var(--accent)">${fresh} nova(s)</b>` : ''} · atualizado às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</p>` + (r.rows.length ? `<div class="grid">${r.rows.map((o) => offerCard(o, { isNew: prevMax && o.created_at > prevMax })).join('')}</div>`
+  const needLink = r.rows.filter((o) => o.status === 'sem_link').length;
+  g.innerHTML = (needLink ? `<div class="card" style="padding:12px 16px"><b>${needLink} oferta(s) com link protegido do grupo de origem.</b> <span class="muted">Arraste para a barra de favoritos →</span> <a class="btn sec sm" href="${BOOKMARKLET()}" onclick="toast('Arraste para a barra de favoritos');return false">📌 Mandar pro robô</a> <span class="muted">Aí clique em <b>↗ Abrir link do grupo</b> no card e, na página do produto, clique no favorito: o robô troca pelo seu link.</span></div>` : '') + `<p class="muted">${r.total} ofertas${fresh ? ` · <b style="color:var(--accent)">${fresh} nova(s)</b>` : ''} · atualizado às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</p>` + (r.rows.length ? `<div class="grid">${r.rows.map((o) => offerCard(o, { isNew: prevMax && o.created_at > prevMax })).join('')}</div>`
     : `<div class="card"><p>Nenhuma oferta com esses filtros.</p><p class="muted">O Feed se enche com as ofertas dos grupos de promoção em que o número do robô está (todos os grupos em que ele não é admin entram sozinhos; veja <a href="#whatsapp">WhatsApp e Grupos</a>), com o garimpo da <a href="#shopee">Shopee</a> e com o que você cadastrar em <a href="#publicar">Publicar Oferta</a>.</p></div>`);
   renderBulk();
 }
@@ -802,9 +832,10 @@ async function render() {
 }
 
 (async () => {
-  renderNav();
   await refreshState();
   S.cfg = await api('config');
+  await takeLinkFromHash();
+  renderNav();
   await render();
   setInterval(async () => {
     const before = S.state?.wa.status + S.state?.wa.qr;
