@@ -180,7 +180,20 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
       const id = insertGroupOffer({ source, sourceName, text: it.text, p: { ...p, title, store: it.store || p.store }, bundle, label: it.label });
       if (id) ids.push(id.id);
     }
-    // A foto de uma lista é uma colagem com vários produtos: não serve para os itens separados
+    // A foto da lista (colagem) fica só para mostrar no Feed; não é usada para publicar (veja photoPolicy)
+    const created = ids.filter((x) => !db.prepare('SELECT image_path FROM offers WHERE id = ?').get(x)?.image_path);
+    if (created.length && getMedia && mediaType === 'image') {
+      try {
+        const buf = await getMedia();
+        if (buf && buf.length < 5 * 1024 * 1024) {
+          const file = `${bundle}.jpg`;
+          fs.writeFileSync(path.join(IMAGES_DIR, file), buf);
+          for (const x of created) db.prepare('UPDATE offers SET image_path = ? WHERE id = ?').run(file, x);
+        }
+      } catch (e) {
+        logEvent('feed', 'falha ao baixar foto', { bundle, error: e.message });
+      }
+    }
     return ids[0] || null;
   }
 

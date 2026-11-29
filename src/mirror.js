@@ -114,7 +114,7 @@ export class Mirrorer {
     this.queue = Promise.resolve();
   }
 
-  async onGroupMessage({ source, text, getMedia, mediaType, imageHash }) {
+  async onGroupMessage({ source, text, getMedia, mediaType, imageHash, fromPreview }) {
     const cfg = getConfig();
     const mirrors = cfg.mirrors.filter((m) => m.enabled && m.sources.includes(source) && m.targets.length);
     for (const mirror of mirrors) {
@@ -123,7 +123,8 @@ export class Mirrorer {
         addHistory({ mirror: m.name, status: 'ignorada', reason: 'fora do horário', preview: text?.slice(0, 120) });
         continue;
       }
-      const item = { m, text, getMedia, mediaType, imageHash, source };
+      // A imagem da prévia de link do grupo de origem tem a faixa/QR deles: não repassa (usa a foto da loja)
+      const item = { m, text, getMedia: fromPreview ? null : getMedia, mediaType: fromPreview ? null : mediaType, imageHash, source };
       const intervalMs = Number(m.intervalMin || 0) * 60000;
       if (!intervalMs) {
         this.enqueue(item);

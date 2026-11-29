@@ -158,13 +158,33 @@ export class WhatsApp {
     if (!m) return;
     const text =
       m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.videoMessage?.caption || '';
-    const mediaType = m.imageMessage ? 'image' : m.videoMessage ? 'video' : null;
+    let mediaType = m.imageMessage ? 'image' : m.videoMessage ? 'video' : null;
     let imageHash = null;
     if (m.imageMessage?.fileSha256) imageHash = Buffer.from(m.imageMessage.fileSha256).toString('hex');
-    const getMedia = mediaType
+    let getMedia = mediaType
       ? () => downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: this.sock.updateMediaMessage })
       : null;
-    await this.onGroupMessage({ source: jid, text, mediaType, getMedia, imageHash, raw: msg });
+    // Muitos grupos postam a foto como "prévia do link" (texto com imagem grande em cima), não como foto.
+    // Baixa a imagem da prévia (alta qualidade) ou, se não der, a miniatura que vem junto da mensagem.
+    let fromPreview = false;
+    const ext = m.extendedTextMessage;
+    if (!mediaType && ext && (ext.thumbnailDirectPath || ext.jpegThumbnail?.length)) {
+      mediaType = 'image';
+      fromPreview = true;
+      if (ext.thumbnailSha256) imageHash = Buffer.from(ext.thumbnailSha256).toString('hex');
+      const small = ext.jpegThumbnail?.length ? Buffer.from(ext.jpegThumbnail) : null;
+      getMedia = async () => {
+        if (ext.thumbnailDirectPath && ext.mediaKey) {
+          try {
+            const buf = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: this.sock.updateMediaMessage });
+            if (buf?.length) return buf;
+          } catch { /* usa a miniatura */ }
+        }
+        if (small) return small;
+        throw new Error('prévia sem imagem');
+      };
+    }
+    await this.onGroupMessage({ source: jid, text, mediaType, getMedia, imageHash, fromPreview, raw: msg });
   }
 
   async sendToGroup(jid, { text, image, video, linkPreview }) {
