@@ -72,7 +72,8 @@ function groupPicker(id, selected = [], { onlyAdmin = false } = {}) {
   const groups = (S.state.wa.groups || []).filter((g) => !onlyAdmin || g.isAdmin);
   const lists = S.cfg.lists || [];
   if (!groups.length) return `<p class="muted">${S.state.wa.status === 'conectado' ? (onlyAdmin ? 'Nenhum grupo em que o número é admin.' : 'Nenhum grupo.') + ' <a href="#" onclick="refreshGroups();return false">Atualizar grupos</a>' : 'Conecte o WhatsApp primeiro (WhatsApp e Grupos).'}</p>`;
-  return `<div id="${id}">${lists.length ? `<div class="chips" style="margin-bottom:6px">${lists.map((l) => `<span class="chip" onclick="pickList('${id}','${l.id}')">+ ${esc(l.name)}</span>`).join('')}</div>` : ''}
+  return `<div id="${id}">${lists.length && id !== 'l-groups' ? `<div class="list" style="margin-bottom:8px">${lists.map((l) => `<label class="item"><input type="checkbox" value="list:${l.id}" ${selected.includes('list:' + l.id) ? 'checked' : ''}>
+    📋 <b>Lista: ${esc(l.name)}</b><small>${l.jids.length} grupo(s) · grupos que você puser na lista depois também recebem</small></label>`).join('')}</div>` : ''}
     <input type="text" placeholder="Buscar grupo…" oninput="filterList(this)"><div class="list" style="margin-top:6px">${groups.map((g) => `
     <label class="item" data-name="${esc(g.subject.toLowerCase())}"><input type="checkbox" value="${g.jid}" ${selected.includes(g.jid) ? 'checked' : ''}>
     ${esc(g.subject)}<small>${g.size} membros${g.isAdmin ? ' · admin' : ''}</small></label>`).join('')}</div></div>`;
@@ -167,6 +168,7 @@ function offerCard(o, { selectable = true } = {}) {
     ${o.installments ? `<div class="muted">${esc(o.installments)}</div>` : ''}
     ${o.coupon ? `<div><span class="cpn">🎟️ ${esc(o.coupon)}</span></div>` : ''}
     <div class="hist">${sparkline(o.history)}</div>
+    ${o.bundle_key ? `<div class="note">📋 veio de uma lista · <a href="#" onclick="selBundle('${o.bundle_key}');return false">selecionar a lista toda</a></div>` : ''}
     <div class="note">${esc(o.source_name || '')}${o.resolve_note ? ' · ' + esc(o.resolve_note) : ''}</div>
    </div>
    <div class="acts">
@@ -176,6 +178,7 @@ function offerCard(o, { selectable = true } = {}) {
     <button class="btn ghost sm" title="Ignorar" onclick="ignoreOffer(${o.id})">✕</button>
    </div></div>`;
 }
+function selBundle(key) { (S.feedRows || []).filter((o) => o.bundle_key === key && o.status === 'ok').forEach((o) => { feedSel.add(o.id); const c = document.querySelector(`#of-${o.id} .ck`); if (c) c.checked = true; $(`#of-${o.id}`)?.classList.add('sel'); }); renderBulk(); toast('Itens da lista com link selecionados. Use "Publicar selecionadas" → Juntar numa lista.'); }
 function toggleSel(id, on) { on ? feedSel.add(id) : feedSel.delete(id); $(`#of-${id}`)?.classList.toggle('sel', on); renderBulk(); }
 function renderBulk() { const b = $('#bulk'); if (!b) return; b.style.display = feedSel.size ? 'flex' : 'none'; b.querySelector('b').textContent = feedSel.size; }
 async function ignoreOffer(id) { await guard(async () => { await api(`offer/${id}/ignore`, {}); $(`#of-${id}`)?.remove(); }); }
@@ -197,6 +200,7 @@ async function pFeed() {
 async function loadFeedGrid() {
   const qs = new URLSearchParams(Object.entries(feedQuery).filter(([, v]) => v !== '' && v != null)).toString();
   const r = await api('feed?' + qs + '&limit=80');
+  S.feedRows = r.rows;
   const g = $('#feed-grid'); if (!g) return;
   g.innerHTML = `<p class="muted">${r.total} ofertas</p>` + (r.rows.length ? `<div class="grid">${r.rows.map((o) => offerCard(o)).join('')}</div>`
     : `<div class="card"><p>Nenhuma oferta com esses filtros.</p><p class="muted">O Feed se enche com as ofertas dos grupos que você escolher em <a href="#whatsapp">WhatsApp e Grupos → Monitorar no Feed</a>, com o garimpo da <a href="#shopee">Shopee</a> e com o que você cadastrar em <a href="#publicar">Publicar Oferta</a>.</p></div>`);
@@ -211,11 +215,29 @@ async function openPublish(ids) {
    <label>Grupos</label>${groupPicker('pub-groups', [], { onlyAdmin: true })}
    <div class="row"><div><label>Template</label><select id="pub-tpl" onchange="pubPreview(${ids[0]})">${tplOptions()}</select></div>
    <div><label>Quando</label><input type="datetime-local" id="pub-at"></div></div>
-   <div class="row"><div><label>Imagem</label><select id="pub-art"><option value="">Padrão (${S.cfg.images?.mode === 'arte' ? 'arte' : 'foto original'})</option><option value="foto">Foto original</option><option value="arte">Arte (template de imagem)</option></select></div></div>
-   ${wp ? '<label class="inline"><input type="checkbox" id="pub-site" checked> Publicar também no site</label>' : ''}
-   ${ids.length === 1 ? '<label>Mensagem (pode editar)</label><textarea id="pub-text" style="min-height:200px"></textarea><p class="muted">O link é criado na hora de enviar.</p>' : `<p class="muted">Cada oferta usa o template escolhido. ${ids.length > 1 ? 'Elas entram na fila e saem uma de cada vez, com a espera configurada.' : ''}</p>`}
+   ${ids.length > 1 ? `<label>Como enviar</label><div class="chips" data-chips="pub-mode"><span class="chip on" data-v="separadas" onclick="toggleChip(this,false);pubMode([${ids}])">Uma mensagem por oferta</span><span class="chip" data-v="lista" onclick="toggleChip(this,false);pubMode([${ids}])">📋 Juntar numa lista (uma mensagem só)</span></div>` : ''}
+   <div id="pub-sep"><div class="row"><div><label>Imagem</label><select id="pub-art"><option value="">Padrão (${S.cfg.images?.mode === 'arte' ? (S.cfg.images?.template === 'cabecalho' ? 'foto + cabeçalho' : 'arte') : 'foto'})</option><option value="foto">Foto (da loja)</option><option value="cabecalho">Foto + cabeçalho</option><option value="arte">Arte (template de imagem)</option></select></div></div>
+   ${ids.length === 1 ? '<label>Mensagem (pode editar)</label><textarea id="pub-text" style="min-height:200px"></textarea><p class="muted">O link entra no lugar de {link} na hora de enviar.</p>' : `<p class="muted">Cada oferta usa o template escolhido. Elas entram na fila e saem uma de cada vez, com a espera configurada.</p>`}</div>
+   <div id="pub-list" style="display:none"><div class="row"><div><label>Título da lista</label><input type="text" id="pl-title" placeholder="Ex.: Lista de Consoles PlayStation 5 Slim"></div>
+    <div><label>Imagem</label><select id="pl-img" onchange="plImg([${ids}])"><option value="colagem">Colagem das fotos com o cabeçalho</option><option value="primeira">Foto da primeira oferta</option><option value="nenhuma">Sem imagem</option></select></div></div>
+    <div class="btns"><button class="btn sec" onclick="listPreview([${ids}])">Gerar prévia da lista</button></div>
+    <div class="row" style="grid-template-columns:1fr 220px;align-items:start"><div><label>Mensagem (pode editar)</label><textarea id="pl-text" style="min-height:260px" placeholder="Clique em Gerar prévia da lista"></textarea></div><div id="pl-imgbox"></div></div>
+    <p class="muted" id="pl-note">As ofertas são agrupadas por loja, como nos grupos grandes. Os links já saem prontos (seu link de afiliado).</p></div>
+   ${wp ? `<label class="inline"><input type="checkbox" id="pub-site" ${S.cfg.wordpress?.auto ? 'checked disabled' : 'checked'}> Publicar também no site (/ofertas)${S.cfg.wordpress?.auto ? ' — automático' : ''}</label>` : ''}
    <div class="btns"><button class="btn" id="pub-go" onclick="doPublish([${ids}])">Publicar</button><button class="btn ghost" onclick="closeModal()">Cancelar</button></div>`);
   if (ids.length === 1) pubPreview(ids[0]);
+}
+function pubMode(ids) { const l = chipVal('pub-mode') === 'lista'; $('#pub-sep').style.display = l ? 'none' : ''; $('#pub-list').style.display = l ? '' : 'none'; if (l && !$('#pl-text').value) listPreview(ids); }
+function plImg(ids) { const v = $('#pl-img').value; $('#pl-imgbox').innerHTML = v === 'colagem' ? `<label>Imagem</label><img src="api/list/collage?ids=${ids.join(',')}&t=${Date.now()}" style="width:100%;border-radius:10px;border:1px solid var(--line)">` : ''; }
+async function listPreview(ids) {
+  await guard(async () => {
+    $('#pl-text').value = 'Gerando os links…';
+    const r = await api('list/preview', { offerIds: ids, title: $('#pl-title').value || null });
+    if (!$('#pl-title').value) $('#pl-title').value = r.title;
+    $('#pl-text').value = r.text;
+    $('#pl-note').innerHTML = `${r.items} oferta(s) na lista.` + (r.skipped.length ? ` <b>Ficaram de fora ${r.skipped.length}</b> (sem link de afiliado): ${r.skipped.map((x) => esc(x.title)).join('; ')}` : '');
+    plImg(ids);
+  });
 }
 async function pubPreview(id) { if (!$('#pub-text')) return; const r = await api('preview', { offerId: id, templateId: $('#pub-tpl').value || null }); $('#pub-text').value = r.text; }
 async function doPublish(ids) {
@@ -226,8 +248,20 @@ async function doPublish(ids) {
   let text = $('#pub-text')?.value;
   if (text) text = text.replace('🔗 (link gerado na hora de enviar)', '{link}');
   $('#pub-go').disabled = true;
+  if (chipVal('pub-mode') === 'lista') {
+    if (!targets.length) { $('#pub-go').disabled = false; return toast('Escolha pelo menos um grupo', true); }
+    await guard(async () => {
+      const r = await api('list/publish', { offerIds: ids, targets, at, site, title: $('#pl-title').value || null, text: $('#pl-text').value.startsWith('Gerando') ? null : $('#pl-text').value, image: $('#pl-img').value });
+      closeModal(); feedSel.clear();
+      toast(`Lista com ${r.items} ofertas na fila para ${r.queued} grupo(s) ✔` + (r.skipped.length ? ` · ${r.skipped.length} ficaram de fora` : ''));
+      if (page === 'feed') loadFeedGrid();
+    });
+    const b2 = $('#pub-go'); if (b2) b2.disabled = false;
+    return;
+  }
+  const artSel = $('#pub-art').value;
   await guard(async () => {
-    const res = await api('publish', { offerIds: ids, targets, templateId: $('#pub-tpl').value || null, at, site, art: $('#pub-art').value || null, text: text && text.includes('{link}') ? null : text });
+    const res = await api('publish', { offerIds: ids, targets, templateId: $('#pub-tpl').value || null, at, site, art: artSel === 'cabecalho' ? 'arte' : artSel || null, artTemplate: artSel === 'cabecalho' ? 'cabecalho' : null, text: ids.length === 1 ? text : null });
     const errs = res.filter((r) => r.error);
     closeModal(); feedSel.clear();
     toast(errs.length ? `${res.length - errs.length} na fila · ${errs.length} com erro: ${errs[0].error}` : `${res.reduce((a, r) => a + (r.queued || 0), 0)} envios na fila ✔`, !!errs.length);
@@ -379,7 +413,7 @@ function automationEditor() {
    <div class="row"><div><label>Template</label><select id="a-tpl">${tplOptions(c.templateId)}</select></div>
     <div><label>&nbsp;</label><label class="inline"><input type="checkbox" id="a-site" ${c.site ? 'checked' : ''} ${S.cfg.wordpress?.enabled ? '' : 'disabled'}> Publicar também no site</label></div></div>
    <div class="row"><div><label>O que fazer com as ofertas escolhidas</label><select id="a-mode"><option value="publicar" ${c.mode !== 'curadoria' ? 'selected' : ''}>Publicar sozinho</option><option value="curadoria" ${c.mode === 'curadoria' ? 'selected' : ''}>Mandar para a Curadoria (eu aprovo)</option></select></div>
-    <div><label>Imagem</label><select id="a-art"><option value="padrao" ${!c.art || c.art === 'padrao' ? 'selected' : ''}>Padrão (Templates → Imagem)</option><option value="foto" ${c.art === 'foto' ? 'selected' : ''}>Foto original</option><option value="arte" ${c.art === 'arte' ? 'selected' : ''}>Arte</option></select></div></div>
+    <div><label>Imagem</label><select id="a-art"><option value="padrao" ${!c.art || c.art === 'padrao' ? 'selected' : ''}>Padrão (Templates → Imagem)</option><option value="foto" ${c.art === 'foto' ? 'selected' : ''}>Foto original</option><option value="cabecalho" ${c.art === 'cabecalho' ? 'selected' : ''}>Foto + cabeçalho</option><option value="arte" ${c.art === 'arte' ? 'selected' : ''}>Arte</option></select></div></div>
    <h3>Quais ofertas</h3>
    <label>Lojas (nenhuma marcada = todas as suas)</label>${chips('a-stores', storeOpts().filter(([k]) => S.state.configured.includes(k)), c.stores)}
    <label>Categorias (nenhuma = todas)</label>${chips('a-cats', S.state.categories.map((x) => [x, x]), c.categories)}
@@ -490,14 +524,21 @@ function pWhatsapp() {
   return conn + (groups.length ? `<div class="card"><h2>Grupos</h2><p class="muted">Marque <b>Monitorar no Feed</b> nos grupos de onde vêm ofertas (ex.: Desconto em Games). Tudo o que for postado neles entra no Feed. Os grupos marcados como admin são os que o robô pode usar como destino.</p>
      <input type="text" placeholder="Buscar grupo…" oninput="filterRows(this)"><table id="g-table"><tr><th>Grupo</th><th>Membros</th><th>Admin</th><th>Monitorar no Feed</th></tr>
      ${groups.map((g) => `<tr data-name="${esc(g.subject.toLowerCase())}"><td>${esc(g.subject)}</td><td>${g.size}</td><td>${g.isAdmin ? '✔' : ''}</td><td><input type="checkbox" ${fs.has(g.jid) ? 'checked' : ''} onchange="toggleFeedSource('${g.jid}',this.checked)"></td></tr>`).join('')}</table></div>
-   <div class="card"><h2>Listas de disparo</h2><p class="muted">Atalhos para escolher vários grupos de uma vez na hora de publicar.</p>
-     ${(S.cfg.lists || []).map((l, i) => `<div class="item"><b>${esc(l.name)}</b><small>${l.jids.length} grupos</small><button class="btn ghost sm" onclick="delList(${i})">✕</button></div>`).join('')}
+   <div class="card"><h2>Listas de disparo</h2><p class="muted">Junte seus grupos numa lista (ex.: "Todos os grupos de ofertas") e escolha a lista ao publicar, no Divulgador ou no Espelhamento: cada oferta sai em todos os grupos da lista, um depois do outro. Quando você abrir um grupo novo, é só colocá-lo na lista.</p>
+     ${(S.cfg.lists || []).map((l, i) => `<div class="item"><b>${esc(l.name)}</b><small>${l.jids.length} grupos</small><button class="btn ghost sm" onclick="editList(${i})">Editar</button><button class="btn ghost sm" onclick="delList(${i})">✕</button></div>`).join('')}
      <h3>Nova lista</h3><input type="text" id="l-name" placeholder="Nome da lista">${groupPicker('l-groups', [], { onlyAdmin: true })}<div class="btns"><button class="btn sec" onclick="addList()">Criar lista</button></div></div>` : '');
 }
 function filterRows(inp) { const q = inp.value.toLowerCase(); document.querySelectorAll('#g-table tr[data-name]').forEach((r) => (r.style.display = r.dataset.name.includes(q) ? '' : 'none')); }
 async function toggleFeedSource(jid, on) { const s = new Set(S.cfg.feedSources || []); on ? s.add(jid) : s.delete(jid); S.cfg.feedSources = [...s]; await saveCfg(on ? 'Monitorando no Feed ✔' : 'Removido do Feed'); }
-async function addList() { const jids = pickedGroups('l-groups'); if (!$('#l-name').value || !jids.length) return toast('Dê um nome e escolha grupos', true); S.cfg.lists = [...(S.cfg.lists || []), { name: $('#l-name').value, jids }]; await saveCfg(); render(); }
-async function delList(i) { S.cfg.lists.splice(i, 1); await saveCfg(); render(); }
+async function addList() { const jids = pickedGroups('l-groups').filter((j) => !j.startsWith('list:')); if (!$('#l-name').value || !jids.length) return toast('Dê um nome e escolha grupos', true); S.cfg.lists = [...(S.cfg.lists || []), { name: $('#l-name').value, jids }]; await saveCfg(); render(); }
+async function delList(i) { if (!confirm('Excluir a lista? Divulgadores e espelhamentos que usam a lista deixam de enviar para ela.')) return; S.cfg.lists.splice(i, 1); await saveCfg(); render(); }
+function editList(i) {
+  const l = S.cfg.lists[i];
+  openModal(`<h2>Editar lista</h2><label>Nome</label><input type="text" id="el-name" value="${esc(l.name)}">
+   <label>Grupos</label>${groupPicker('el-groups', l.jids, { onlyAdmin: true })}
+   <div class="btns"><button class="btn" onclick="saveListEdit(${i})">Salvar</button><button class="btn ghost" onclick="closeModal()">Cancelar</button></div>`);
+}
+async function saveListEdit(i) { const jids = pickedGroups('el-groups').filter((j) => !j.startsWith('list:')); if (!jids.length) return toast('Escolha pelo menos um grupo', true); S.cfg.lists[i] = { ...S.cfg.lists[i], name: $('#el-name').value || S.cfg.lists[i].name, jids }; await saveCfg(); closeModal(); render(); }
 async function waLogout() { if (!confirm('Desconectar este número?')) return; await api('wa/logout', {}); setTimeout(async () => { await refreshState(); render(); }, 2000); }
 async function pair() { await guard(async () => { await api('pairing', { phone: $('#phone').value }); await refreshState(); render(); }); }
 
@@ -544,15 +585,33 @@ async function tplImagem() {
     <label class="inline"><input type="checkbox" id="im-wm" ${im.watermark ? 'checked' : ''}> Marca d'água (símbolo do Games Promo nas artes)</label>
     <div class="row"><div><label>Imagem padrão das ofertas</label><select id="im-mode"><option value="foto" ${im.mode !== 'arte' ? 'selected' : ''}>Foto original do post</option><option value="arte" ${im.mode === 'arte' ? 'selected' : ''}>Arte (template abaixo)</option></select></div>
     <div><label>Template de arte padrão</label><select id="im-tpl">${arts.map((a) => `<option value="${a.key}" ${im.template === a.key ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div></div>
-    <div class="btns"><button class="btn" onclick="saveImagens()">Salvar</button></div>
-    <p class="muted">Status do WhatsApp (cores e fonte) chega junto com a publicação no Status, na próxima etapa.</p></div>
+    <div class="row"><div><label>Foto que vem do grupo de origem</label><select id="im-gp"><option value="nao_usar" ${im.groupPhoto !== 'usar' ? 'selected' : ''}>Não usar (usa a foto da loja)</option><option value="usar" ${im.groupPhoto === 'usar' ? 'selected' : ''}>Usar a foto do post</option></select></div><div></div></div>
+    <p class="muted">Grupos como o Desconto em Games colocam a faixa deles (logo e QR code dos grupos deles) em cima de cada foto. Por isso o padrão é <b>não</b> repassar essa foto: o robô usa a foto da própria loja.</p>
+    <div class="btns"><button class="btn" onclick="saveImagens()">Salvar</button></div></div>
+   <div class="card"><h2>Cabeçalho (faixa no topo da foto)</h2>
+    <p>É a faixa da sua marca que fica em cima da foto do produto, no template <b>Foto + Cabeçalho</b> e nas colagens das listas. Tamanho: <b>1080 × 270 px</b> (proporção 4:1), PNG ou JPG. Deixe o conteúdo importante longe das bordas (uns 40 px).</p>
+    <div class="row" style="grid-template-columns:1fr auto;align-items:center"><img src="api/art/header?t=${Date.now()}" style="width:100%;max-width:640px;border-radius:8px;border:1px solid var(--line)">
+     <div class="btns" style="flex-direction:column"><label class="btn sec" style="cursor:pointer">Enviar cabeçalho<input type="file" accept="image/png,image/jpeg" style="display:none" onchange="uploadHeader(this)"></label>${im.header ? '<button class="btn ghost" onclick="resetHeader()">Voltar à faixa padrão</button>' : '<small class="muted">Usando a faixa padrão</small>'}</div></div></div>
    <div class="row" style="grid-template-columns:260px 1fr;align-items:start"><div class="card"><h2>Templates de arte</h2><p class="muted">${arts.length} templates · cores Noite Ciano</p>
      <div class="list">${arts.map((a) => `<div class="item" onclick="editing={art:'${a.key}'};render()" style="${a.key === sel ? 'background:var(--accent2)' : ''}"><b>${esc(a.name)}</b><small>${a.key === im.template ? 'padrão' : ''}</small></div>`).join('')}</div></div>
     <div class="card"><h2>${esc(arts.find((a) => a.key === sel)?.name || '')}</h2><p class="muted">Prévia com a oferta mais recente do Feed que tem foto.</p>
      <div class="row" style="grid-template-columns:1fr 1fr;align-items:start"><div><h3>Instagram (vertical)</h3><img src="api/art/preview?template=${sel}&format=instagram&watermark=${im.watermark ? 1 : 0}&t=${Date.now()}" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div>
      <div><h3>WhatsApp / Telegram</h3><img src="api/art/preview?template=${sel}&format=whatsapp&watermark=${im.watermark ? 1 : 0}&t=${Date.now()}" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div></div></div></div>`;
 }
-async function saveImagens() { S.cfg.images = { ...(S.cfg.images || {}), linkPreview: $('#im-prev').checked, watermark: $('#im-wm').checked, mode: $('#im-mode').value, template: $('#im-tpl').value }; await saveCfg(); render(); }
+async function saveImagens() { S.cfg.images = { ...(S.cfg.images || {}), linkPreview: $('#im-prev').checked, watermark: $('#im-wm').checked, mode: $('#im-mode').value, template: $('#im-tpl').value, groupPhoto: $('#im-gp').value }; await saveCfg(); render(); }
+async function uploadHeader(inp) {
+  const f = inp.files[0]; if (!f) return;
+  const data = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f); });
+  const im = new Image(); im.src = data; await im.decode().catch(() => {});
+  await guard(async () => {
+    await api('art/header', { imageBase64: data });
+    S.cfg = await api('config');
+    const ratio = im.width / im.height;
+    toast(ratio < 3.2 || ratio > 5 ? `Cabeçalho salvo. Atenção: a imagem tem ${im.width}×${im.height}; o ideal é 1080×270 (4:1).` : 'Cabeçalho salvo ✔', ratio < 3.2 || ratio > 5);
+    render();
+  });
+}
+async function resetHeader() { await guard(async () => { await api('art/header', undefined, 'DELETE'); S.cfg = await api('config'); render(); }); }
 async function tplTexto(kind) {
   S.tpls = await api('templates?kind=' + kind);
   const t = editing?.body !== undefined ? editing : S.tpls[0] || { name: 'Novo', body: '' };

@@ -1,0 +1,90 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'robo-lista-'));
+
+const { splitMultiOffer, listItemTitle } = await import('../src/parse.js');
+const { saveConfig, getConfig, expandTargets } = await import('../src/store.js');
+const { db } = await import('../src/db.js');
+const feed = await import('../src/feed.js');
+const { buildList, publishList, photoPolicy } = await import('../src/publish.js');
+const { renderArt, renderCollage } = await import('../src/art.js');
+
+const LISTA = `Lista de Consoles PlayStation 5 Slim
+
+🔹Amazon
+Digital + 2 Jogos
+👉 https://desconto.games/aEgM7AH
+ R$ 3.999,90 em até 12x
+
+Com Leitor + 2 jogos
+👉 https://desconto.games/AMDhV88
+R$ 4.419,90 em até 12x
+
+🔹KaBuM!
+Com Leitor  + Battlefield 6
+👉 https://desconto.games/hPkxRmV
+R$ 4.698,00 em até 10x
+
+🔹Aliexpress - Estoque oscilando
+Digital 👉 https://s.click.aliexpress.com/e/_c3uLBwN7
+🏷 Cupom: RELAMP2 ou BLACKAE9 ou AFFBF08
+R$ 3.999,00 em até 12x`;
+
+test('divide post com vários produtos por loja', () => {
+  const r = splitMultiOffer(LISTA);
+  assert.equal(r.title, 'Lista de Consoles PlayStation 5 Slim');
+  assert.deepEqual(r.items.map((i) => i.store), ['amazon', 'amazon', 'kabum', 'aliexpress']);
+  assert.deepEqual(r.items.map((i) => i.label), ['Digital + 2 Jogos', 'Com Leitor + 2 jogos', 'Com Leitor + Battlefield 6', 'Digital']);
+  assert.equal(listItemTitle(r.title, 'Digital'), 'Consoles PlayStation 5 Slim — Digital');
+});
+
+test('oferta única não vira lista', () => {
+  assert.equal(splitMultiOffer('EA Sports FC 26, PS5 - (KaBuM!)\n\n👉 https://desconto.games/tcmrAsr\n🏷 Cupom: JOGUIN\nR$ 102,24 no PIX'), null);
+  assert.equal(splitMultiOffer('Grupo: https://chat.whatsapp.com/abc\nProduto R$ 10\nhttps://amzn.to/x R$ 20'), null);
+});
+
+test('lista no Feed vira várias ofertas ligadas', async () => {
+  const first = await feed.ingestMessage({ source: 'g@g.us', sourceName: 'Origem', text: LISTA });
+  assert.ok(first);
+  const rows = db.prepare('SELECT * FROM offers WHERE bundle_key IS NOT NULL ORDER BY id').all();
+  assert.equal(rows.length, 4);
+  assert.equal(new Set(rows.map((r) => r.bundle_key)).size, 1);
+  assert.equal(rows[3].coupon, 'RELAMP2');
+  assert.equal(rows[0].price, 3999.9);
+});
+
+test('listas de disparo são lidas na hora do envio', () => {
+  saveConfig({ ...getConfig(), lists: [{ id: 'L1', name: 'Todos', jids: ['a@g.us', 'b@g.us'] }] });
+  assert.deepEqual(expandTargets(['list:L1', 'b@g.us', 'c@g.us']), ['a@g.us', 'b@g.us', 'c@g.us']);
+  assert.deepEqual(expandTargets(['list:nao-existe']), []);
+});
+
+test('monta e publica a lista numa mensagem só, agrupada por loja', async () => {
+  const mk = (title, store, price, extra = {}) => db.prepare(`INSERT INTO offers (created_at, updated_at, source, title, store, price, status, affiliate_url, installments, coupon)
+    VALUES (?, ?, 'manual', ?, ?, ?, 'ok', ?, ?, ?)`).run(Date.now(), Date.now(), title, store, price, `https://loja.example/${encodeURIComponent(title)}`, extra.inst || null, extra.coupon || null).lastInsertRowid;
+  const ids = [mk('PS5 Digital', 'amazon', 3999.9, { inst: 'Em até 12x' }), mk('PS5 Leitor', 'amazon', 4419.9), mk('PS5 AliExpress', 'aliexpress', 3999, { coupon: 'RELAMP2' })];
+  saveConfig({ ...getConfig(), profile: { ...getConfig().profile, shortBase: '' } });
+  const b = await buildList(ids, { title: 'Lista de Consoles' });
+  assert.match(b.text, /^\*Lista de Consoles\*/);
+  assert.match(b.text, /🔹 \*Amazon\*\nPS5 Digital\n👉 https:\/\/loja\.example\/PS5%20Digital\nR\$ 3\.999,90 em até 12x/);
+  assert.match(b.text, /🔹 \*AliExpress\*[\s\S]*🏷️ Cupom: RELAMP2/);
+  const r = await publishList(ids, { targets: ['list:L1'], image: 'nenhuma' });
+  assert.equal(r.queued, 2);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM queue WHERE origin = 'lista'").get().n, 2);
+});
+
+test('foto do grupo de origem não é usada por padrão', () => {
+  const o = { source: 'grupo', image_path: '1.jpg', image_url: 'https://loja/foto.jpg' };
+  assert.equal(photoPolicy(o).image_path, null);
+  assert.equal(photoPolicy(o, { groupPhoto: 'usar' }).image_path, '1.jpg');
+});
+
+test('gera foto com cabeçalho e colagem', async () => {
+  const a = await renderArt({ id: 1, title: 'Teste', price: 10 }, { template: 'cabecalho' });
+  const c = await renderCollage([{ id: 1 }, { id: 2 }]);
+  assert.ok(a.length > 1000 && c.length > 1000);
+});

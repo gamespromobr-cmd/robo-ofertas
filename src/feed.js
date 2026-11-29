@@ -3,12 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, IMAGES_DIR, logEvent } from './db.js';
 import { getConfig } from './store.js';
-import { parseOfferText, parseCouponOnly, categorize, titleKey, CATEGORY_NAMES } from './parse.js';
+import crypto from 'node:crypto';
+import { parseOfferText, parseCouponOnly, categorize, titleKey, CATEGORY_NAMES, splitMultiOffer, listItemTitle } from './parse.js';
 import {
   detectStore, expandUrl, isShortener, amazonAsin, mlItemId, shopeeIds, aliexpressId, awinDomains,
   configuredStores, isMlSocial, resolveMlSocial,
 } from './links.js';
-import { findByTitle } from './search.js';
+import { findByTitle, fetchProductInfo } from './search.js';
 
 const IGNORE_LINK = /chat\.whatsapp\.com|wa\.me|whatsapp\.com\/channel|t\.me\/|instagram\.com|tiktok\.com\/@|youtube\.com|youtu\.be|godg\.me|linktr\.ee/i;
 const AFFILIABLE = new Set(['mercadolivre', 'amazon', 'shopee', 'aliexpress', 'magalu', 'awin']);
@@ -128,7 +129,18 @@ export async function resolveOffer(offerId) {
       match_score=COALESCE(?, match_score), image_url=COALESCE(image_url, ?), affiliate_url=COALESCE(?, affiliate_url), updated_at=? WHERE id=?`)
     .run(store, productUrl, key, status, note.join(' · ') || null, badge, drop,
       fields.match_score ?? null, fields.image_url ?? null, fields.affiliate_url ?? null, Date.now(), offerId);
+  if (productUrl) await fillStorePhoto(offerId);
   return db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
+}
+
+// Foto da própria loja (a foto que vem do grupo de origem costuma ter a marca e o QR code de outro grupo)
+export async function fillStorePhoto(offerId) {
+  const o = db.prepare('SELECT id, image_url, product_url FROM offers WHERE id = ?').get(offerId);
+  if (!o || o.image_url || !o.product_url) return;
+  try {
+    const info = await fetchProductInfo(o.product_url);
+    if (info?.image && /^https?:\/\//.test(info.image)) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(info.image, offerId);
+  } catch { /* loja não deixou ler a página: segue sem foto da loja */ }
 }
 
 // ---------------- Entrada: mensagem de um grupo ----------------
@@ -156,38 +168,59 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
       ON CONFLICT(store, code) DO UPDATE SET created_at=excluded.created_at, active=1`).run(Date.now(), coupon.store, coupon.code, coupon.description, sourceName,
       coupon.discount, coupon.maxDiscount, coupon.minValue);
   }
+  // Post com vários produtos (lista): cada item vira uma oferta no Feed
+  const multi = splitMultiOffer(text);
+  if (multi) {
+    const bundle = 'b' + crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
+    const ids = [];
+    for (const it of multi.items) {
+      const p = parseOfferText(it.text);
+      const title = listItemTitle(multi.title, it.label);
+      if (!title) continue;
+      const id = insertGroupOffer({ source, sourceName, text: it.text, p: { ...p, title, store: it.store || p.store }, bundle, label: it.label });
+      if (id) ids.push(id.id);
+    }
+    // A foto de uma lista é uma colagem com vários produtos: não serve para os itens separados
+    return ids[0] || null;
+  }
+
   const p = parseOfferText(text);
   if (!p?.title || (!p.price && !p.urls.length)) return null;
   if (coupon && !p.price) return null;
-
-  const { category, isGames } = categorize(p.title);
-  const dedupe = `${titleKey(p.store, p.title)}|${p.price ?? ''}`;
-  const dup = db.prepare('SELECT id FROM offers WHERE dedupe_key = ? AND created_at > ?').get(dedupe, Date.now() - 6 * 3600000);
-  if (dup) return dup.id;
-
-  const now = Date.now();
-  const info = db.prepare(`INSERT INTO offers (created_at, updated_at, source, source_jid, source_name, raw_text, title, store, category, is_games,
-      price, old_price, discount, coupon, installments, free_shipping, original_url, status, dedupe_key)
-      VALUES (?, ?, 'grupo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?)`)
-    .run(now, now, source, sourceName, text, p.title, p.store, category, isGames ? 1 : 0, p.price ?? null, p.oldPrice ?? null,
-      p.discount ?? null, p.coupon, p.installments, p.freeShipping ? 1 : 0, JSON.stringify(p.urls.map((u) => u.url)), dedupe);
-  const id = info.lastInsertRowid;
+  const id = insertGroupOffer({ source, sourceName, text, p });
+  if (!id.created) return id.id;
 
   if (getMedia && mediaType === 'image') {
     try {
       const buf = await getMedia();
       if (buf && buf.length < 5 * 1024 * 1024) {
-        const file = `${id}.jpg`;
+        const file = `${id.id}.jpg`;
         fs.writeFileSync(path.join(IMAGES_DIR, file), buf);
-        db.prepare('UPDATE offers SET image_path = ? WHERE id = ?').run(file, id);
+        db.prepare('UPDATE offers SET image_path = ? WHERE id = ?').run(file, id.id);
       }
     } catch (e) {
-      logEvent('feed', 'falha ao baixar foto', { id, error: e.message });
+      logEvent('feed', 'falha ao baixar foto', { id: id.id, error: e.message });
     }
   }
+  return id.id;
+}
+
+// Grava a oferta lida de um grupo (com proteção contra repetida nas últimas 6h) e manda resolver o link
+function insertGroupOffer({ source, sourceName, text, p, bundle = null, label = null }) {
+  const { category, isGames } = categorize(p.title);
+  const dedupe = `${titleKey(p.store, p.title)}|${p.price ?? ''}`;
+  const dup = db.prepare('SELECT id FROM offers WHERE dedupe_key = ? AND created_at > ?').get(dedupe, Date.now() - 6 * 3600000);
+  if (dup) return { id: dup.id, created: false };
+  const now = Date.now();
+  const info = db.prepare(`INSERT INTO offers (created_at, updated_at, source, source_jid, source_name, raw_text, title, store, category, is_games,
+      price, old_price, discount, coupon, installments, free_shipping, original_url, status, dedupe_key, bundle_key, list_label)
+      VALUES (?, ?, 'grupo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?, ?, ?)`)
+    .run(now, now, source, sourceName, text, p.title, p.store, category, isGames ? 1 : 0, p.price ?? null, p.oldPrice ?? null,
+      p.discount ?? null, p.coupon, p.installments, p.freeShipping ? 1 : 0, JSON.stringify((p.urls || []).map((u) => u.url)), dedupe, bundle, label);
+  const id = Number(info.lastInsertRowid);
   resolving.push(id);
   pump();
-  return id;
+  return { id, created: true };
 }
 
 // Oferta criada à mão ou pelo garimpo da Shopee

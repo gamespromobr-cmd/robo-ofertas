@@ -3,10 +3,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, IMAGES_DIR, logEvent } from './db.js';
-import { getConfig } from './store.js';
+import { getConfig, expandTargets } from './store.js';
 import { convertLink, awinDomains } from './links.js';
 import { publishToWordpress } from './wp.js';
-import { artFileFor } from './art.js';
+import { artFileFor, collageFile } from './art.js';
 import { alert } from './alerts.js';
 
 const STORE_LABEL = {
@@ -128,12 +128,16 @@ export function renderCoupon(coupon, templateId) {
 export async function publishOffer(offerId, { targets = [], templateId, at, origin = 'manual', site = false, textOverride, art } = {}) {
   const offer = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
   if (!offer) throw new Error('oferta não encontrada');
+  targets = expandTargets(targets);
+  const wpCfg = getConfig().wordpress || {};
+  if (wpCfg.enabled && wpCfg.auto) site = true; // site oficial (/ofertas) recebe tudo o que é publicado
   if (!targets.length && !site) throw new Error('escolha pelo menos um grupo (ou o site)');
   const aff = await ensureAffiliate(offer);
-  const fresh = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
-  const link = publicLink(aff, fresh);
-  const text = textOverride || renderTemplate(getTemplate(templateId, fresh.store).body, fresh, link);
+  const fresh0 = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
+  const link = publicLink(aff, fresh0);
+  const text = textOverride ? textOverride.replace(/\{link\}/g, link) : renderTemplate(getTemplate(templateId, fresh0.store).body, fresh0, link);
   const imgCfg = getConfig().images || {};
+  const fresh = photoPolicy(fresh0, imgCfg);
   let imagePath = fresh.image_path;
   let imageUrl = fresh.image_url;
   const wantArt = art !== undefined ? art : imgCfg.mode === 'arte';
@@ -166,7 +170,7 @@ export async function publishOffer(offerId, { targets = [], templateId, at, orig
   let siteResult = null;
   if (site) {
     try {
-      siteResult = await publishToWordpress(fresh, aff, link);
+      siteResult = fresh.wp_post_id ? { id: fresh.wp_post_id, link: fresh.wp_link, existing: true } : await publishToWordpress(fresh, aff, link);
     } catch (e) {
       siteResult = { error: e.message };
       logEvent('site', 'falha ao publicar no site', { offerId, error: e.message });
@@ -178,8 +182,104 @@ export async function publishOffer(offerId, { targets = [], templateId, at, orig
   return { queued, skipped, text, link, site: siteResult };
 }
 
+// Foto que veio do grupo de origem: por padrão não usamos (costuma ter a marca/QR code de outro grupo).
+// Fica a foto da loja (image_url); sem ela, a arte com cabeçalho ou a prévia do link.
+export function photoPolicy(offer, imgCfg = getConfig().images || {}) {
+  if (offer.source === 'grupo' && imgCfg.groupPhoto !== 'usar' && offer.image_path) return { ...offer, image_path: null };
+  return offer;
+}
+
+// ---------------- Lista: várias ofertas numa mensagem só ----------------
+const LIST_STORE_MARK = '🔹';
+function priceLine(o) {
+  if (!o.price) return '';
+  let inst = (o.installments || '').trim();
+  inst = inst ? ' ' + inst.charAt(0).toLowerCase() + inst.slice(1) : '';
+  return brl(o.price) + inst;
+}
+
+/** Gera links e o texto da lista (agrupado por loja). Ofertas sem link ficam de fora e voltam em `skipped`. */
+export async function buildList(offerIds, { title } = {}) {
+  const offers = [];
+  const skipped = [];
+  for (const id of offerIds) {
+    const o = db.prepare('SELECT * FROM offers WHERE id = ?').get(id);
+    if (!o) continue;
+    try {
+      const aff = await ensureAffiliate(o);
+      const fresh = db.prepare('SELECT * FROM offers WHERE id = ?').get(id);
+      offers.push({ ...fresh, _aff: aff, _link: publicLink(aff, fresh) });
+    } catch (e) {
+      skipped.push({ id, title: o.title, error: e.message });
+    }
+  }
+  const byStore = new Map();
+  for (const o of offers) {
+    if (!byStore.has(o.store)) byStore.set(o.store, []);
+    byStore.get(o.store).push(o);
+  }
+  // Rótulo de cada item: o nome curto da lista original, ou o título sem a parte que todos repetem
+  const sameBundle = offers.length > 1 && offers.every((o) => o.bundle_key && o.bundle_key === offers[0].bundle_key);
+  const label = (o) => (o.list_label && (sameBundle || o.list_label.length > 3) ? o.list_label : o.title);
+  if (!title) {
+    title = sameBundle && offers[0].title.includes(' — ') ? 'Lista de ' + offers[0].title.split(' — ')[0] : 'Ofertas selecionadas';
+  }
+  const multiStore = byStore.size > 1;
+  const blocks = [`*${title}*`];
+  for (const [store, list] of byStore) {
+    const items = list.map((o) => [
+      label(o),
+      `👉 ${o._link}`,
+      priceLine(o),
+      o.coupon ? `🏷️ Cupom: ${o.coupon}` : '',
+    ].filter(Boolean).join('\n'));
+    if (multiStore) items[0] = `${LIST_STORE_MARK} *${storeLabel(store)}*\n` + items[0];
+    else if (list.length) blocks[0] += ` - (${storeLabel(store)})`;
+    blocks.push(...items);
+  }
+  return { title, text: blocks.join('\n\n'), offers, skipped };
+}
+
+/** Publica a lista: uma mensagem por grupo, com colagem das fotos (ou sem imagem / foto da primeira). */
+export async function publishList(offerIds, { targets = [], title, text, at, image = 'colagem', site = false, format = 'whatsapp' } = {}) {
+  targets = expandTargets(targets);
+  if (!targets.length) throw new Error('escolha pelo menos um grupo');
+  const built = await buildList(offerIds, { title });
+  if (!built.offers.length) throw new Error('nenhuma das ofertas tem link para publicar: ' + (built.skipped[0]?.error || ''));
+  const finalText = (text && text.trim()) || built.text;
+  const imgCfg = getConfig().images || {};
+  const withPhotos = built.offers.map((o) => photoPolicy(o, imgCfg));
+  let imagePath = null;
+  let imageUrl = null;
+  if (image === 'colagem') {
+    try {
+      imagePath = await collageFile(withPhotos, { format });
+    } catch (e) {
+      logEvent('arte', 'falha ao gerar colagem', { error: e.message });
+    }
+  } else if (image === 'primeira') {
+    const first = withPhotos.find((o) => o.image_path || o.image_url);
+    imagePath = first?.image_path || null;
+    imageUrl = first && !first.image_path ? first.image_url : null;
+  }
+  const when = at ? Number(at) : Date.now();
+  for (const jid of targets) {
+    db.prepare(`INSERT INTO queue (created_at, scheduled_at, offer_id, target_jid, text, image_path, image_url, link_preview, origin)
+        VALUES (?, ?, NULL, ?, ?, ?, ?, 0, 'lista')`).run(Date.now(), when, jid, finalText, imagePath, imageUrl);
+  }
+  const wp = getConfig().wordpress || {};
+  for (const o of built.offers) {
+    db.prepare('UPDATE offers SET published_count = published_count + 1, last_published_at = ? WHERE id = ?').run(Date.now(), o.id);
+    if ((site || (wp.enabled && wp.auto)) && !o.wp_post_id) {
+      try { await publishToWordpress(o, o._aff, o._link); } catch (e) { logEvent('site', 'falha ao publicar no site', { offerId: o.id, error: e.message }); }
+    }
+  }
+  return { queued: targets.length, items: built.offers.length, skipped: built.skipped, text: finalText };
+}
+
 // Mensagem avulsa (sem oferta): texto e, opcionalmente, imagem
 export function enqueueText({ targets, text, imagePath, at, origin = 'manual' }) {
+  targets = expandTargets(targets);
   for (const jid of targets) {
     db.prepare(`INSERT INTO queue (created_at, scheduled_at, target_jid, text, image_path, origin) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(Date.now(), at || Date.now(), jid, text, imagePath || null, origin);

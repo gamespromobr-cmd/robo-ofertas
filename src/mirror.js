@@ -1,6 +1,6 @@
 // Regras do espelhamento: recebe uma mensagem do grupo de origem e decide o que sai nos seus grupos.
 import crypto from 'node:crypto';
-import { getConfig, addHistory, wasSeen, markSeen, saveOffer } from './store.js';
+import { getConfig, addHistory, wasSeen, markSeen, saveOffer, expandTargets } from './store.js';
 import {
   extractUrls, hasBlockedWord, passesPriceFilter, handleMentions, applyReplacements, tidy, parsePrice,
 } from './text.js';
@@ -181,7 +181,7 @@ export class Mirrorer {
     }
 
     const sentTo = [];
-    for (const target of m.targets) {
+    for (const target of expandTargets(m.targets)) {
       if (m.noRepeatProduct && built.productKeys.length && built.productKeys.every((k) => wasSeen(`p|${target}|${k}`))) {
         addHistory({ mirror: m.name, status: 'ignorada', reason: `produto já enviado nas últimas 24h`, preview, target });
         continue;

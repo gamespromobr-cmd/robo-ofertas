@@ -68,6 +68,6 @@ export async function publishToWordpress(offer, affiliateUrl, publicUrl) {
       meta,
     }),
   });
-  db.prepare('UPDATE offers SET resolve_note = COALESCE(resolve_note, \'\') || ? WHERE id = ?').run(` · no site: ${post.link}`, offer.id);
+  db.prepare('UPDATE offers SET wp_post_id = ?, wp_link = ? WHERE id = ?').run(post.id, post.link, offer.id);
   return { id: post.id, link: post.link };
 }

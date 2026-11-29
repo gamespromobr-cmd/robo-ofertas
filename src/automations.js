@@ -21,7 +21,7 @@ export const DEFAULT_AUTOMATION = {
   templateId: null,
   site: false,              // publicar também no site
   mode: 'publicar',         // publicar | curadoria (fica esperando aprovação)
-  art: 'padrao',            // padrao (segue Templates → Imagem) | foto | arte
+  art: 'padrao',            // padrao (segue Templates → Imagem) | foto | cabecalho | arte
 };
 
 const BADGE_RANK = { imperdivel: 3, excelente: 2, bom: 1 };
@@ -102,7 +102,7 @@ export class AutomationRunner {
         db.prepare('UPDATE automations SET last_run_at = ? WHERE id = ?').run(Date.now(), a.id);
         continue;
       }
-      const art = c.art === 'arte' ? true : c.art === 'foto' ? false : undefined;
+      const art = c.art === 'arte' ? true : c.art === 'cabecalho' ? 'cabecalho' : c.art === 'foto' ? false : undefined;
       for (const o of candidates.slice(0, 3)) {
         try {
           const r = await publishOffer(o.id, { targets: c.targets, templateId: c.templateId, origin: `auto:${a.id}`, site: !!c.site, art });
@@ -137,7 +137,7 @@ export async function decideCuration(ids, approve) {
     const a = listAutomations().find((x) => x.id === o.curation_automation);
     try {
       const c = a?.config || DEFAULT_AUTOMATION;
-      const art = c.art === 'arte' ? true : c.art === 'foto' ? false : undefined;
+      const art = c.art === 'arte' ? true : c.art === 'cabecalho' ? 'cabecalho' : c.art === 'foto' ? false : undefined;
       const r = await publishOffer(id, { targets: c.targets, templateId: c.templateId, origin: `curadoria:${a?.id || ''}`, site: !!c.site, art });
       db.prepare("UPDATE offers SET curation = 'aprovada' WHERE id = ?").run(id);
       results.push({ id, ok: true, queued: r.queued });

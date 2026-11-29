@@ -156,3 +156,97 @@ export function titleSimilarity(a, b) {
   for (const w of A) if (B.has(w)) inter++;
   return inter / Math.min(A.size, B.size);
 }
+
+// ---------------- Posts com vários produtos ("Lista de Consoles PS5": várias lojas e links numa mensagem) ----------------
+const IGNORE_URL = /chat\.whatsapp\.com|wa\.me|whatsapp\.com\/channel|t\.me\/|instagram\.com|tiktok\.com\/@|youtube\.com|youtu\.be|godg\.me|linktr\.ee/i;
+const cleanLabel = (s) => stripEmoji(String(s || '')).replace(/[*_~]/g, '').replace(/^[\s:•\-–|]+|[\s:•\-–|]+$/g, '').trim();
+
+// Linha que só anuncia a loja: "🔹Amazon", "🔹KaBuM!", "🔹Aliexpress - Estoque oscilando"
+function storeHeader(line) {
+  if (/R\$\s?\d/.test(line) || extractUrls(line).length) return null;
+  const s = cleanLabel(line);
+  if (!s || s.length > 40 || s.split(/\s+/).length > 5) return null;
+  const store = storeFromText(s);
+  if (!store) return null;
+  // O nome da loja tem que estar no começo (evita "Controle Xbox (Nuuvem)" etc.)
+  const first = s.split(/[\s\-–(]+/)[0];
+  return storeFromText(first) ? store : null;
+}
+
+/**
+ * Divide uma mensagem com vários produtos em itens. Devolve null quando é uma oferta só.
+ * { title, items: [{ label, store, text }] }
+ */
+export function splitMultiOffer(text) {
+  if (!text) return null;
+  const urls = extractUrls(text).filter((u) => !IGNORE_URL.test(u.url));
+  if (urls.length < 2) return null;
+  if ((text.match(/R\$\s?\d/g) || []).length < 2) return null;
+
+  const header = [];
+  const items = [];
+  let pending = [];
+  let cur = null;
+  let store = null;
+  const close = () => {
+    if (cur?.hasUrl) items.push(cur);
+    cur = null;
+  };
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) {
+      if (cur?.hasUrl) close();
+      if (!items.length && !cur && store === null) {
+        header.push(...pending);
+        pending = [];
+      }
+      continue;
+    }
+    const lineUrls = extractUrls(line).filter((u) => !IGNORE_URL.test(u.url));
+    const sh = !lineUrls.length && storeHeader(line);
+    if (sh) {
+      close();
+      if (!items.length) header.push(...pending);
+      pending = [];
+      store = sh;
+      continue;
+    }
+    if (lineUrls.length) {
+      if (cur?.hasUrl) close();
+      cur = { store, label: pending.map(cleanLabel).filter(Boolean), lines: [], hasUrl: true, hasPrice: false };
+      pending = [];
+      const before = cleanLabel(line.slice(0, lineUrls[0].index).replace(/👉|➡️|🔗/g, ''));
+      if (before && !cur.label.length) cur.label.push(before);
+      cur.lines.push(line);
+      continue;
+    }
+    if (cur?.hasUrl) {
+      const isPrice = /R\$\s?\d/.test(line);
+      const isDetail = isPrice || /cupo|frete|parcel|em at[eé]|pix|estoque|limitad/i.test(line);
+      if (isDetail && !(isPrice && cur.hasPrice)) {
+        cur.lines.push(line);
+        if (isPrice) cur.hasPrice = true;
+        continue;
+      }
+      close();
+    }
+    pending.push(line);
+  }
+  close();
+  if (items.length < 2) return null;
+
+  let title = header.map(cleanLabel).filter(Boolean)[0] || '';
+  const headerStore = storeFromText((title.match(/\(([^()]{2,30})\)\s*$/) || [])[1] || '');
+  title = title.replace(/[-–|]?\s*\(([^()]{2,30})\)\s*$/, '').trim();
+  return {
+    title,
+    items: items.map((it) => ({ label: it.label.join(' · '), store: it.store || headerStore || null, text: it.lines.join('\n') })),
+  };
+}
+
+// Título de cada item da lista: "Consoles PlayStation 5 Slim — Digital + 2 Jogos"
+export function listItemTitle(listTitle, label) {
+  const base = String(listTitle || '').replace(/^lista\s+(de|com)\s+/i, '').trim();
+  if (base && label) return `${base} — ${label}`;
+  return label || base;
+}

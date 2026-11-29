@@ -8,13 +8,13 @@ import { getConfig, saveConfig, getHistory, getOffer } from './store.js';
 import { buildOffer, DEFAULT_MIRROR } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl } from './links.js';
 import { db, IMAGES_DIR } from './db.js';
-import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor } from './feed.js';
-import { publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel } from './publish.js';
+import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto } from './feed.js';
+import { publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy } from './publish.js';
 import { listAutomations, saveAutomation, previewAutomation, DEFAULT_AUTOMATION } from './automations.js';
 import { fetchProductInfo, searchShopee } from './search.js';
 import { CATEGORY_NAMES } from './parse.js';
 import { DATA_DIR } from './store.js';
-import { renderArt, ART_TEMPLATES } from './art.js';
+import { renderArt, ART_TEMPLATES, renderCollage, headerImage, clearHeaderCache, HEADER_SIZE } from './art.js';
 import { decideCuration } from './automations.js';
 import { renderCoupon } from './publish.js';
 import { vitrineRouter } from './vitrine.js';
@@ -198,6 +198,7 @@ export function createServer({ wa }) {
     const status = configuredStores(cfg.credentials).includes(store) ? 'ok' : 'sem_afiliacao';
     db.prepare('UPDATE offers SET product_url=?, store=?, product_key=?, status=?, affiliate_url=NULL, resolve_note=?, updated_at=? WHERE id=?')
       .run(url, store, productKeyFor(store, url), status, 'link colado à mão', Date.now(), req.params.id);
+    await fillStorePhoto(Number(req.params.id));
     return db.prepare('SELECT * FROM offers WHERE id = ?').get(req.params.id);
   }));
   r.post('/api/offer/:id/resolve', h(async (req) => resolveOffer(Number(req.params.id))));
@@ -220,6 +221,25 @@ export function createServer({ wa }) {
     }
     return results;
   }));
+  // Lista: várias ofertas numa mensagem só
+  r.post('/api/list/preview', h(async (req) => {
+    const r2 = await buildList((req.body.offerIds || []).map(Number), { title: req.body.title });
+    return { title: r2.title, text: r2.text, items: r2.offers.length, skipped: r2.skipped };
+  }));
+  r.post('/api/list/publish', h(async (req) => {
+    const { offerIds = [], targets = [], title, text, at, image, site } = req.body;
+    return publishList(offerIds.map(Number), { targets, title, text, at, image: image || 'colagem', site: !!site });
+  }));
+  r.get('/api/list/collage', async (req, res) => {
+    try {
+      const ids = String(req.query.ids || '').split(',').map(Number).filter(Boolean).slice(0, 20);
+      const offers = ids.map((id) => db.prepare('SELECT * FROM offers WHERE id = ?').get(id)).filter(Boolean).map((o) => photoPolicy(o));
+      res.type('png').set('cache-control', 'no-store').send(await renderCollage(offers, { format: req.query.format || 'whatsapp' }));
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
   r.post('/api/preview', h((req) => {
     const o = db.prepare('SELECT * FROM offers WHERE id = ?').get(req.body.offerId);
     if (!o) throw new Error('oferta não encontrada');
@@ -372,12 +392,48 @@ export function createServer({ wa }) {
       if (!o) o = db.prepare("SELECT * FROM offers WHERE (image_path IS NOT NULL OR image_url IS NOT NULL) AND price IS NOT NULL ORDER BY created_at DESC LIMIT 1").get();
       if (!o) o = { id: 0, title: 'Controle Sem Fio DualSense Branco para PlayStation 5', price: 379.9, old_price: 499.9, coupon: 'GAMER10', installments: 'Em até 10x sem juros', badge: 'imperdivel' };
       const cfg = getConfig();
+      if (o.source) o = photoPolicy(o);
       const buf = await renderArt(o, { template: req.query.template || 'noite', format: req.query.format || 'whatsapp', watermark: req.query.watermark ? req.query.watermark === '1' : !!cfg.images?.watermark });
       res.type('png').set('cache-control', 'no-store').send(buf);
     } catch (e) {
       res.status(400).json({ error: e.message });
     }
   });
+
+  // Cabeçalho das imagens (faixa do topo)
+  r.get('/api/art/header', async (req, res) => {
+    try {
+      const img = await headerImage();
+      const { createCanvas } = await import('@napi-rs/canvas');
+      const c = createCanvas(img.width, img.height);
+      c.getContext('2d').drawImage(img, 0, 0);
+      res.type('png').set('cache-control', 'no-store').send(c.toBuffer('image/png'));
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+  r.post('/api/art/header', h((req) => {
+    const b64 = String(req.body.imageBase64 || '').replace(/^data:[^,]+,/, '');
+    if (!b64) throw new Error('escolha uma imagem');
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.length > 4 * 1024 * 1024) throw new Error('imagem muito grande (máx. 4 MB)');
+    const ext = /^\x89PNG/.test(buf.subarray(0, 4).toString('latin1')) ? 'png' : 'jpg';
+    const file = `header-${Date.now()}.${ext}`;
+    fs.writeFileSync(path.join(IMAGES_DIR, file), buf);
+    const cfg = getConfig();
+    const old = cfg.images?.header;
+    saveConfig({ ...cfg, images: { ...cfg.images, header: file } });
+    if (old && old !== file) fs.rm(path.join(IMAGES_DIR, path.basename(old)), { force: true }, () => {});
+    clearHeaderCache();
+    return { ok: true, file, recommended: HEADER_SIZE };
+  }));
+  r.delete('/api/art/header', h(() => {
+    const cfg = getConfig();
+    if (cfg.images?.header) fs.rm(path.join(IMAGES_DIR, path.basename(cfg.images.header)), { force: true }, () => {});
+    saveConfig({ ...cfg, images: { ...cfg.images, header: '' } });
+    clearHeaderCache();
+    return { ok: true };
+  }));
 
   // Curadoria
   r.get('/api/curation', h(() => db.prepare("SELECT * FROM offers WHERE curation = 'pendente' ORDER BY created_at DESC LIMIT 200").all()));

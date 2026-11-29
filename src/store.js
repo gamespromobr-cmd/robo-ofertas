@@ -22,7 +22,7 @@ const DEFAULT_CONFIG = {
   // Como o link sai no grupo, por loja: 'curto' (seu domínio) ou 'direto'
   linkModes: { amazon: 'direto' },
   // Imagens das postagens: foto original ou arte (template de imagem)
-  images: { mode: 'foto', template: 'noite', watermark: false, linkPreview: true },
+  images: { mode: 'foto', template: 'noite', watermark: false, linkPreview: true, groupPhoto: 'nao_usar', header: '' },
   // Chamadas ({cta}): pelo selo de preço, pelas listas manuais ou manuais com selo de reserva
   cta: { source: 'manual_selo', upper: false },
   // Vitrine pública (Meu Site)
@@ -35,7 +35,7 @@ const DEFAULT_CONFIG = {
   // Alertas no WhatsApp (sessão do ML expirada, número desconectado, falhas na fila)
   alerts: { phone: '', mlSession: true, waDisconnected: true, queueFailures: true },
   // Publicação no site (WordPress)
-  wordpress: { enabled: false, url: 'https://www.gamespromo.com.br', user: '', appPassword: '', status: 'publish', metaMap: '{}' },
+  wordpress: { enabled: false, url: 'https://www.gamespromo.com.br', user: '', appPassword: '', status: 'publish', metaMap: '{}', auto: true },
   // Espelhamentos
   mirrors: [],
   // Envio
@@ -148,4 +148,18 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
     flush();
     process.exit(0);
   });
+}
+
+// Destinos: aceita JIDs de grupos e listas de disparo ("list:<id>"), que são lidas na hora do envio.
+// Assim, um grupo novo colocado na lista passa a receber de tudo o que usa a lista.
+export function expandTargets(targets = []) {
+  const lists = getConfig().lists || [];
+  const out = new Set();
+  for (const t of targets || []) {
+    if (String(t).startsWith('list:')) {
+      const l = lists.find((x) => x.id === String(t).slice(5));
+      for (const j of l?.jids || []) out.add(j);
+    } else if (t) out.add(t);
+  }
+  return [...out];
 }

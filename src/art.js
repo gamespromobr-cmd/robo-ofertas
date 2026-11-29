@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas';
 import { IMAGES_DIR } from './db.js';
+import { getConfig } from './store.js';
 
 const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets');
 for (const [file, w] of [['400Regular', 'Regular'], ['600SemiBold', 'SemiBold'], ['700Bold', 'Bold'], ['800ExtraBold', 'ExtraBold']]) {
@@ -21,6 +22,7 @@ export const ART_TEMPLATES = {
   noite: { name: 'Noite Ciano', bg: '#0B1220', band: '#22D3EE', bandText: '#0B1220', card: '#FFFFFF', title: '#0B1220', price: '#0B1220', pricePill: '#22D3EE', accent: '#22D3EE', foot: '#FFFFFF' },
   ciano: { name: 'Ciano', bg: '#22D3EE', band: '#0B1220', bandText: '#22D3EE', card: '#FFFFFF', title: '#0B1220', price: '#FFFFFF', pricePill: '#0B1220', accent: '#0B1220', foot: '#0B1220' },
   claro: { name: 'Claro', bg: '#EEF6FA', band: '#0B1220', bandText: '#FFFFFF', card: '#FFFFFF', title: '#0B1220', price: '#FFFFFF', pricePill: '#0E7490', accent: '#0E7490', foot: '#0B1220' },
+  cabecalho: { name: 'Foto + Cabeçalho', bg: '#FFFFFF', band: null, card: '#FFFFFF', title: '#0B1220', price: '#0E7490', pricePill: null, accent: '#0E7490', foot: '#0B1220' },
   produto: { name: 'Produto + Texto', bg: '#FFFFFF', band: null, card: '#FFFFFF', title: '#0B1220', price: '#0E7490', pricePill: null, accent: '#0E7490', foot: '#0B1220' },
 };
 
@@ -82,6 +84,7 @@ const BADGE_TXT = { imperdivel: 'MENOR PREÇO JÁ VISTO', excelente: 'BAIXOU MUI
  * Retorna o Buffer PNG.
  */
 export async function renderArt(offer, { template = 'noite', format = 'whatsapp', watermark = false, headline } = {}) {
+  if (template === 'cabecalho') return renderHeaderPhoto(offer, { format });
   const t = ART_TEMPLATES[template] || ART_TEMPLATES.noite;
   const W = 1080;
   const H = format === 'instagram' ? 1920 : 1080;
@@ -255,5 +258,146 @@ export async function artFileFor(offer, opts = {}) {
   const name = `art-${offer.id}-${opts.template || 'noite'}-${fmt}.png`;
   const buf = await renderArt(offer, opts);
   fs.writeFileSync(path.join(IMAGES_DIR, name), buf);
+  return name;
+}
+
+// ---------------- Cabeçalho (faixa do topo) ----------------
+// Tamanho recomendado da faixa: 1080 x 270 px (4:1), PNG. Sem faixa enviada, usa a faixa padrão da marca.
+export const HEADER_SIZE = { w: 1080, h: 270 };
+
+export async function defaultHeader() {
+  const cfg = getConfig();
+  const { LOGO } = await logos();
+  const W = HEADER_SIZE.w;
+  const H = HEADER_SIZE.h;
+  const c = createCanvas(W, H);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#0B1220';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#22D3EE';
+  ctx.fillRect(0, H - 14, W, 14);
+  const lw = 330;
+  const lh = (LOGO.height / LOGO.width) * lw;
+  ctx.drawImage(LOGO, 50, (H - 14 - lh) / 2, lw, lh);
+  // Selo "OFERTAS" e o endereço dos grupos/site à direita
+  ctx.font = '52px "Poppins ExtraBold"';
+  const head = 'OFERTAS';
+  const hw = ctx.measureText(head).width + 64;
+  const hx = W - 50 - hw;
+  roundRect(ctx, hx, 52, hw, 88, 44);
+  ctx.fillStyle = '#22D3EE';
+  ctx.fill();
+  ctx.fillStyle = '#0B1220';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(head, hx + 32, 98);
+  const site = String(cfg.profile?.site || 'gamespromo.com.br').replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+  const ig = cfg.profile?.instagram ? '@' + String(cfg.profile.instagram).replace(/^@/, '') : '';
+  ctx.font = '30px "Poppins SemiBold"';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'right';
+  ctx.fillText([site, ig].filter(Boolean).join('  ·  '), W - 50, 192);
+  ctx.textAlign = 'left';
+  return c;
+}
+
+let headerCache = { key: null, img: null };
+export async function headerImage() {
+  const file = getConfig().images?.header;
+  const key = file || '__padrao__';
+  if (headerCache.key === key && headerCache.img) return headerCache.img;
+  let img = null;
+  if (file) {
+    try {
+      img = await loadImage(fs.readFileSync(path.join(IMAGES_DIR, path.basename(file))));
+    } catch { img = null; }
+  }
+  if (!img) img = await defaultHeader();
+  headerCache = { key, img };
+  return img;
+}
+export function clearHeaderCache() { headerCache = { key: null, img: null }; }
+
+// Faixa no topo, fundo branco e a foto do produto embaixo (WhatsApp 1080x1080; Instagram 1080x1920 com nome e preço)
+async function renderHeaderPhoto(offer, { format = 'whatsapp' } = {}) {
+  const ig = format === 'instagram';
+  const W = 1080;
+  const H = ig ? 1920 : 1080;
+  const c = createCanvas(W, H);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, W, H);
+  const header = await headerImage();
+  const hh = Math.min(H * 0.32, (header.height / header.width) * W);
+  ctx.drawImage(header, 0, 0, W, hh);
+  const img = await productImage(offer);
+  const photoBottom = ig ? 1340 : H - 50;
+  if (img) drawContain(ctx, img, 90, hh + 50, W - 180, photoBottom - hh - 50);
+  if (ig) {
+    let y = 1390;
+    ctx.fillStyle = '#0B1220';
+    ctx.textBaseline = 'top';
+    ctx.font = '54px "Poppins Bold"';
+    for (const l of wrap(ctx, offer.title, W - 100, 2)) { ctx.fillText(l, 50, y); y += 70; }
+    if (offer.price) {
+      ctx.font = '92px "Poppins ExtraBold"';
+      ctx.fillStyle = '#0E7490';
+      ctx.fillText(brl(offer.price), 50, y + 20);
+    }
+    ctx.fillStyle = '#0B1220';
+    ctx.fillRect(0, H - 110, W, 110);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '34px "Poppins SemiBold"';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Link na bio', W / 2, H - 55);
+    ctx.textAlign = 'left';
+  }
+  return c.toBuffer('image/png');
+}
+
+// ---------------- Colagem para listas (várias ofertas numa mensagem) ----------------
+export async function renderCollage(offers, { format = 'whatsapp' } = {}) {
+  const W = 1080;
+  const H = format === 'instagram' ? 1920 : 1080;
+  const c = createCanvas(W, H);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, W, H);
+  const header = await headerImage();
+  const hh = Math.min(H * 0.32, (header.height / header.width) * W);
+  ctx.drawImage(header, 0, 0, W, hh);
+  // Fotos diferentes (a mesma foto repetida não entra duas vezes)
+  const imgs = [];
+  const seen = new Set();
+  for (const o of offers) {
+    const k = o.image_path || o.image_url;
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    const im = await productImage(o);
+    if (im) imgs.push(im);
+    if (imgs.length === 6) break;
+  }
+  const top = hh + 30;
+  const areaH = H - top - 30;
+  const n = imgs.length;
+  if (!n) return c.toBuffer('image/png');
+  const cols = n === 1 ? 1 : n <= 4 ? 2 : 3;
+  const rows = Math.ceil(n / cols);
+  const cw = (W - 60) / cols;
+  const ch = areaH / rows;
+  imgs.forEach((im, i) => {
+    const r = Math.floor(i / cols);
+    let col = i % cols;
+    // Última linha incompleta fica centralizada
+    const inRow = r === rows - 1 ? n - r * cols : cols;
+    const offset = ((cols - inRow) * cw) / 2;
+    drawContain(ctx, im, 30 + offset + col * cw + 20, top + r * ch + 15, cw - 40, ch - 30);
+  });
+  return c.toBuffer('image/png');
+}
+
+export async function collageFile(offers, opts = {}) {
+  const name = `lista-${Date.now()}-${offers.map((o) => o.id).slice(0, 4).join('-')}.png`;
+  fs.writeFileSync(path.join(IMAGES_DIR, name), await renderCollage(offers, opts));
   return name;
 }

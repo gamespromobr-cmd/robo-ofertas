@@ -24,7 +24,7 @@ function page({ v, title, body, base }) {
   const social = Object.entries(v.social || {}).filter(([, u]) => u);
   const tracking = v.metaPixel || v.gtag;
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><meta name="description" content="${esc(v.description)}">
+<title>${esc(title)}</title><meta name="robots" content="noindex, follow"><meta name="description" content="${esc(v.description)}">
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(v.description)}">
 <link rel="icon" href="https://www.gamespromo.com.br/favicon.ico">
 <style>
@@ -79,6 +79,17 @@ function card(o, base) {
 export function vitrineRouter(base) {
   const r = express.Router();
   const published = "published_count > 0 AND status = 'ok' AND last_published_at > ?";
+
+  // A página oficial de ofertas é a do site (WordPress /ofertas). A vitrine fica fora do Google e,
+  // com o WordPress ligado, manda o visitante para lá.
+  r.use((req, res, next) => {
+    res.set('X-Robots-Tag', 'noindex, follow');
+    const w = getConfig().wordpress || {};
+    if (w.enabled && w.url && !req.path.startsWith('/img/')) {
+      return res.redirect(302, w.url.replace(/\/$/, '') + (w.offersPath || '/ofertas/'));
+    }
+    next();
+  });
 
   r.get('/img/:file', (req, res) => {
     const f = path.basename(req.params.file);
