@@ -15,7 +15,7 @@ export const STORES = {
 
 // Encurtadores e redes que precisam ser abertos para achar a loja de verdade
 const SHORTENERS = [
-  'meli.la', 'amzn.to', 'a.co', 'amzn.eu', 's.shopee.com.br', 'shope.ee', 'shp.ee', 's.click.aliexpress.com',
+  'meli.la', 'amzn.to', 'link.amazon', 'a.co', 'amzn.eu', 's.shopee.com.br', 'shope.ee', 'shp.ee', 's.click.aliexpress.com',
   'a.aliexpress.com', 'tidd.ly', 'awin1.com', 'www.awin1.com', 'bit.ly', 'tinyurl.com', 'cutt.ly', 'is.gd',
   'divulgador.magalu.com', 'maga.lu', 'onelink.me', 'linktr.ee', 'click.linksynergy.com',
 ];
@@ -42,7 +42,7 @@ export function detectStore(url, awinDomains = new Set()) {
   const h = host(url);
   if (!h) return null;
   if (hostIs(h, 'mercadolivre.com.br') || hostIs(h, 'mercadolivre.com') || hostIs(h, 'mercadolibre.com') || h === 'meli.la') return 'mercadolivre';
-  if (/^amazon\.com\.br$|\.amazon\.com\.br$/.test(h) || ['amzn.to', 'a.co'].includes(h)) return 'amazon';
+  if (/^amazon\.com\.br$|\.amazon\.com\.br$/.test(h) || ['amzn.to', 'a.co', 'link.amazon'].includes(h)) return 'amazon';
   if (hostIs(h, 'shopee.com.br') || ['shope.ee', 'shp.ee'].includes(h)) return 'shopee';
   if (hostIs(h, 'aliexpress.com') || hostIs(h, 'aliexpress.us')) return 'aliexpress';
   if (hostIs(h, 'magazineluiza.com.br') || hostIs(h, 'magazinevoce.com.br') || h === 'maga.lu') return 'magalu';

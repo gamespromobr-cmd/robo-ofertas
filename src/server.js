@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getConfig, saveConfig, getHistory, getOffer } from './store.js';
 import { buildOffer, DEFAULT_MIRROR } from './mirror.js';
-import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl } from './links.js';
+import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener } from './links.js';
 import { db, IMAGES_DIR } from './db.js';
 import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto } from './feed.js';
 import { publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy } from './publish.js';
@@ -190,7 +190,7 @@ export function createServer({ wa }) {
     const cfg = getConfig();
     const awinMap = await awinDomains(cfg.credentials.awin);
     let store = detectStore(url, new Set(awinMap.keys()));
-    if (!store) {
+    if (!store || isShortener(url)) {
       url = await expandUrl(url);
       store = detectStore(url, new Set(awinMap.keys()));
     }
