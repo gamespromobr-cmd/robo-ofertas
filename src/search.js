@@ -27,26 +27,10 @@ export async function searchMercadoLivre(query, limit = 8) {
         }));
       }
     }
-  } catch { /* tenta a página de busca */ }
-  // 2) Página de busca
-  const slug = query.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const r = await fetch(`https://lista.mercadolivre.com.br/${slug}`, {
-    headers: { 'user-agent': UA, 'accept-language': 'pt-BR' }, signal: AbortSignal.timeout(15000),
-  });
-  const html = await r.text();
-  const out = [];
-  for (const card of html.split(/<li[^>]+class="[^"]*ui-search-layout__item/).slice(1, limit + 1)) {
-    const a = card.match(/poly-component__title[^>]*href="([^"]+)"[^>]*>([^<]+)</) || card.match(/href="([^"]+)"[^>]*class="[^"]*poly-component__title[^"]*"[^>]*>([^<]+)</);
-    if (!a) continue;
-    const prices = [...card.matchAll(/andes-money-amount__fraction[^>]*>([\d.]+)</g)].map((m) => num(m[1]));
-    const img = card.match(/<img[^>]+(?:data-src|src)="(https:\/\/http2\.mlstatic\.com[^"]+)"/);
-    out.push({
-      title: a[2].trim(), url: a[1].replace(/&amp;/g, '&'), store: 'mercadolivre',
-      price: prices.length > 1 ? prices[1] : prices[0] || null, oldPrice: prices.length > 1 ? prices[0] : null,
-      image: img ? img[1] : null,
-    });
-  }
-  return out;
+  } catch { /* sem acesso */ }
+  // A página de busca do ML exige verificação antirrobô a partir de servidores; não usamos.
+  // Caminho oficial (futuro): token de aplicativo do ML Developers na API de busca.
+  return [];
 }
 
 // ---------------- Shopee (Affiliate Open API) ----------------
