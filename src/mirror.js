@@ -1,0 +1,212 @@
+// Regras do espelhamento: recebe uma mensagem do grupo de origem e decide o que sai nos seus grupos.
+import crypto from 'node:crypto';
+import { getConfig, addHistory, wasSeen, markSeen, saveOffer } from './store.js';
+import {
+  extractUrls, hasBlockedWord, passesPriceFilter, handleMentions, applyReplacements, tidy, parsePrice,
+} from './text.js';
+import { convertLink, awinDomains, detectStore, isShortener } from './links.js';
+
+export const DEFAULT_MIRROR = {
+  id: '',
+  name: 'Novo espelhamento',
+  enabled: true,
+  sources: [], // JIDs dos grupos de origem
+  targets: [], // JIDs dos seus grupos
+  stores: ['mercadolivre', 'amazon', 'shopee', 'aliexpress', 'awin', 'magalu'],
+  onlyStoreLinks: true,
+  intervalMin: 0, // esperar entre ofertas da mesma origem
+  window: { enabled: false, from: 8, to: 23 },
+  media: 'original', // 'original' | 'text' | 'always'
+  linkPreview: false,
+  noRepeatPhoto: true,
+  noRepeatProduct: true,
+  mentions: 'remove', // 'remove' | 'replace' | 'keep'
+  sites: 'remove', // 'remove' | 'replace' | 'keep'
+  footer: '',
+  blockedWords: '',
+  filter: { minPrice: '', maxPrice: '', minDiscount: '' },
+  replacements: [],
+  offerPage: [], // lojas que passam pela página de oferta com botão
+};
+
+function nowInWindow(win) {
+  if (!win?.enabled) return true;
+  const h = Number(new Intl.DateTimeFormat('pt-BR', { hour: 'numeric', hour12: false, timeZone: 'America/Sao_Paulo' }).format(new Date()));
+  const from = Number(win.from);
+  const to = Number(win.to);
+  return from <= to ? h >= from && h <= to : h >= from || h <= to;
+}
+
+// Monta o texto final e os links. Não envia nada. Usado também pelo "testar" do painel.
+export async function buildOffer(text, mirror, cfg = getConfig()) {
+  const m = { ...DEFAULT_MIRROR, ...mirror };
+  const log = { steps: [] };
+  if (!text || !text.trim()) return { ok: false, reason: 'mensagem sem texto' };
+
+  const blocked = hasBlockedWord(text, m.blockedWords);
+  if (blocked) return { ok: false, reason: `palavra bloqueada: "${blocked}"` };
+
+  const price = passesPriceFilter(text, m.filter);
+  if (!price.ok) return { ok: false, reason: `filtro de preço: ${price.reason}` };
+
+  const awinMap = m.stores.includes('awin') ? await awinDomains(cfg.credentials.awin) : new Map();
+  const urls = extractUrls(text);
+  let out = text;
+  let converted = 0;
+  const productKeys = [];
+  const links = [];
+
+  // Substitui do fim para o começo para não bagunçar as posições
+  for (const u of [...urls].reverse()) {
+    let replacement = null;
+    try {
+      const r = await convertLink(u.url, cfg.credentials, { enabledStores: m.stores, awinMap });
+      if (r.store && !r.skipped && r.url) {
+        let finalLink = r.url;
+        if ((m.offerPage || []).includes(r.store) && cfg.profile.offerPageBase) {
+          const id = crypto.randomBytes(5).toString('base64url');
+          saveOffer(id, { url: r.url, store: r.store, text: stripUrls(text), price: parsePrice(text) });
+          finalLink = `${cfg.profile.offerPageBase.replace(/\/$/, '')}/o/${id}`;
+        }
+        replacement = finalLink;
+        converted++;
+        productKeys.push(r.productKey);
+        links.push({ store: r.store, from: u.url, to: finalLink });
+      } else if (r.store && r.skipped) {
+        return { ok: false, reason: `link de loja desligada (${r.store}) — não vou repassar link de outro afiliado` };
+      } else {
+        // Link que não é de loja: site de quem postou, grupo, Instagram...
+        if (/chat\.whatsapp\.com|wa\.me|whatsapp\.com\/channel|t\.me\//i.test(u.url)) replacement = '';
+        else if (m.sites === 'remove') replacement = '';
+        else if (m.sites === 'replace' && cfg.profile.site) replacement = cfg.profile.site;
+        else replacement = u.raw;
+      }
+    } catch (e) {
+      // Se uma loja ligada falhar, não posta: senão sairia o link de outra pessoa
+      const store = detectStore(u.url) || (isShortener(u.url) ? 'encurtador' : null);
+      if (store) return { ok: false, reason: `falha ao converter ${u.url}: ${e.message}` };
+      replacement = m.sites === 'keep' ? u.raw : '';
+    }
+    out = out.slice(0, u.index) + replacement + out.slice(u.index + u.raw.length);
+  }
+
+  if (m.onlyStoreLinks && converted === 0) return { ok: false, reason: 'sem link das lojas escolhidas' };
+
+  out = handleMentions(out, m.mentions, cfg.profile.instagram);
+  out = applyReplacements(out, m.replacements);
+  out = tidy(out);
+  if (m.footer?.trim()) out += '\n\n' + m.footer.trim();
+  log.links = links;
+  return { ok: true, text: out, productKeys, links };
+}
+
+function stripUrls(text) {
+  return tidy(extractUrls(text).reverse().reduce((t, u) => t.slice(0, u.index) + t.slice(u.index + u.raw.length), text));
+}
+
+// ---------------- Processamento em tempo real ----------------
+export class Mirrorer {
+  constructor({ sendToGroup }) {
+    this.sendToGroup = sendToGroup; // async (jid, { text, image, video, linkPreview })
+    this.pending = new Map(); // `${mirrorId}|${source}` -> { timer, lastSentAt, latest }
+    this.queue = Promise.resolve();
+  }
+
+  async onGroupMessage({ source, text, getMedia, mediaType, imageHash }) {
+    const cfg = getConfig();
+    const mirrors = cfg.mirrors.filter((m) => m.enabled && m.sources.includes(source) && m.targets.length);
+    for (const mirror of mirrors) {
+      const m = { ...DEFAULT_MIRROR, ...mirror };
+      if (!nowInWindow(m.window)) {
+        addHistory({ mirror: m.name, status: 'ignorada', reason: 'fora do horário', preview: text?.slice(0, 120) });
+        continue;
+      }
+      const item = { m, text, getMedia, mediaType, imageHash, source };
+      const intervalMs = Number(m.intervalMin || 0) * 60000;
+      if (!intervalMs) {
+        this.enqueue(item);
+        continue;
+      }
+      // Intervalo: a primeira sai na hora; durante o intervalo guarda só a última
+      const key = `${m.id}|${source}`;
+      const st = this.pending.get(key) || { lastSentAt: 0, latest: null, timer: null };
+      this.pending.set(key, st);
+      const elapsed = Date.now() - st.lastSentAt;
+      if (elapsed >= intervalMs && !st.timer) {
+        st.lastSentAt = Date.now();
+        this.enqueue(item);
+      } else {
+        if (st.latest) addHistory({ mirror: m.name, status: 'ignorada', reason: 'substituída por oferta mais nova (intervalo)', preview: st.latest.text?.slice(0, 120) });
+        st.latest = item;
+        if (!st.timer) {
+          st.timer = setTimeout(() => {
+            st.timer = null;
+            const next = st.latest;
+            st.latest = null;
+            if (next) {
+              st.lastSentAt = Date.now();
+              this.enqueue(next);
+            }
+          }, intervalMs - Math.min(elapsed, intervalMs));
+        }
+      }
+    }
+  }
+
+  enqueue(item) {
+    this.queue = this.queue.then(() => this.process(item)).catch((e) => console.error('[mirror]', e));
+  }
+
+  async process({ m, text, getMedia, mediaType, imageHash }) {
+    const cfg = getConfig();
+    const preview = text?.slice(0, 160);
+    let built;
+    try {
+      built = await buildOffer(text, m, cfg);
+    } catch (e) {
+      built = { ok: false, reason: `erro: ${e.message}` };
+    }
+    if (!built.ok) {
+      addHistory({ mirror: m.name, status: 'ignorada', reason: built.reason, preview });
+      return;
+    }
+
+    let media = null;
+    if (m.media !== 'text' && getMedia && mediaType) {
+      try {
+        media = { type: mediaType, buffer: await getMedia() };
+      } catch (e) {
+        console.error('[mirror] falha ao baixar mídia:', e.message);
+      }
+    }
+
+    const sentTo = [];
+    for (const target of m.targets) {
+      if (m.noRepeatProduct && built.productKeys.length && built.productKeys.every((k) => wasSeen(`p|${target}|${k}`))) {
+        addHistory({ mirror: m.name, status: 'ignorada', reason: `produto já enviado nas últimas 24h`, preview, target });
+        continue;
+      }
+      if (m.noRepeatPhoto && imageHash && wasSeen(`i|${target}|${imageHash}`)) {
+        addHistory({ mirror: m.name, status: 'ignorada', reason: 'mesma foto já enviada nas últimas 24h', preview, target });
+        continue;
+      }
+      const payload = { text: built.text, linkPreview: m.linkPreview };
+      if (media?.type === 'image') payload.image = media.buffer;
+      if (media?.type === 'video') payload.video = media.buffer;
+      try {
+        await this.sendToGroup(target, payload);
+        built.productKeys.forEach((k) => markSeen(`p|${target}|${k}`));
+        if (imageHash) markSeen(`i|${target}|${imageHash}`);
+        sentTo.push(target);
+      } catch (e) {
+        addHistory({ mirror: m.name, status: 'erro', reason: `falha ao enviar: ${e.message}`, preview, target });
+      }
+      const { minDelaySec = 4, maxDelaySec = 9 } = cfg.sending || {};
+      const wait = (Number(minDelaySec) + Math.random() * Math.max(0, Number(maxDelaySec) - Number(minDelaySec))) * 1000;
+      await new Promise((r) => setTimeout(r, wait));
+    }
+    if (sentTo.length) {
+      addHistory({ mirror: m.name, status: 'enviada', preview: built.text.slice(0, 200), links: built.links, targets: sentTo });
+    }
+  }
+}

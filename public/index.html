@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Robô de Ofertas | Games Promo</title>
+<style>
+:root{--bg:#0B1220;--card:#111a2e;--line:#1e2a44;--text:#e6edf7;--muted:#8a97b0;--accent:#22D3EE;--ok:#34d399;--bad:#f87171;--warn:#fbbf24}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Poppins,system-ui,sans-serif;font-size:14px}
+header{display:flex;align-items:center;gap:16px;padding:14px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5;flex-wrap:wrap}
+header h1{font-size:17px;margin:0}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav button{background:none;border:0;color:var(--muted);padding:8px 12px;border-radius:8px;cursor:pointer;font:inherit}
+nav button.on{background:var(--card);color:var(--accent)}
+.status{margin-left:auto;font-size:12px;padding:5px 10px;border-radius:99px;background:var(--card)}
+main{max-width:980px;margin:0 auto;padding:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+h2{font-size:16px;margin:0 0 12px}h3{font-size:14px;margin:16px 0 8px}
+.muted{color:var(--muted);font-size:12.5px}
+label{display:block;margin:10px 0 4px;font-size:13px;color:#c5d0e3}
+input[type=text],input[type=password],input[type=number],textarea,select{width:100%;padding:9px 10px;border-radius:9px;border:1px solid #2a3a5c;background:var(--bg);color:var(--text);font:inherit}
+textarea{min-height:80px;resize:vertical}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.btn{background:var(--accent);color:#0B1220;border:0;padding:9px 16px;border-radius:9px;font-weight:700;cursor:pointer;font:inherit;font-weight:700}
+.btn.sec{background:#1e2a44;color:var(--text)}.btn.danger{background:#3b1d24;color:var(--bad)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid #2a3a5c;border-radius:99px;padding:6px 11px;cursor:pointer;user-select:none;font-size:13px}
+.chip.on{border-color:var(--accent);color:var(--accent);background:#0e2a33}
+.chip.off{opacity:.45}
+.list{max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.item{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.item:last-child{border:0}.item small{color:var(--muted);margin-left:auto}
+.tag{font-size:11px;padding:2px 7px;border-radius:99px;background:#1e2a44}
+.tag.ok{color:var(--ok)}.tag.bad{color:var(--bad)}.tag.warn{color:var(--warn)}
+pre{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;font-family:inherit;margin:8px 0}
+.hist{border-bottom:1px solid var(--line);padding:10px 0}.hist:last-child{border:0}
+.qr{background:#fff;padding:10px;border-radius:12px;display:inline-block}
+.step{display:flex;gap:10px;align-items:flex-start}.step b{background:#1e2a44;color:var(--accent);border-radius:99px;min-width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font-size:12px}
+.hidden{display:none}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--accent);color:#0B1220;padding:10px 18px;border-radius:10px;font-weight:700;display:none;z-index:9}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎮 Robô de Ofertas</h1>
+  <nav id="nav"></nav>
+  <span class="status" id="status">…</span>
+  <form method="post" action="logout"><button class="btn sec" style="padding:5px 10px">Sair</button></form>
+</header>
+<main id="main"></main>
+<div class="toast" id="toast"></div>
+
+<script>
+const TABS = [['conexao','Conexão'],['espelhamentos','Espelhamentos'],['lojas','Lojas'],['testar','Testar e converter'],['historico','Histórico'],['ajustes','Ajustes']];
+let tab = location.hash.slice(1) || 'conexao';
+let state = null, cfg = null, editing = null;
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path, body) {
+  const r = await fetch('api/' + path, body ? {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(body)} : {});
+  if (r.status === 401) { location.reload(); throw new Error('login'); }
+  return r.json();
+}
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.style.display='block'; setTimeout(()=>t.style.display='none', 2500); }
+async function save(){ cfg = await api('config', cfg); toast('Salvo ✔'); await refresh(false); }
+
+async function refresh(full = true) {
+  state = await api('state');
+  if (full || !cfg) cfg = await api('config');
+  const s = state.wa.status;
+  $('#status').innerHTML = (s === 'conectado' ? '🟢 ' : s.includes('QR') ? '🟡 ' : '🔴 ') + esc(s) + (state.wa.me ? ' · ' + esc(state.wa.me.id.split('@')[0]) : '');
+}
+
+function renderNav(){
+  $('#nav').innerHTML = TABS.map(([k,l]) => `<button class="${k===tab?'on':''}" onclick="go('${k}')">${l}</button>`).join('');
+}
+function go(t){ tab = t; editing = null; location.hash = t; renderNav(); render(); }
+
+const groupName = (jid) => state.wa.groups.find(g => g.jid === jid)?.subject || jid;
+
+// ---------------- Conexão ----------------
+function viewConexao(){
+  const w = state.wa;
+  if (w.status === 'conectado') return `<div class="card"><h2>WhatsApp conectado ✔</h2>
+    <p>Número: <b>${esc(w.me?.id.split('@')[0])}</b> · ${w.groups.length} grupos encontrados (${w.groups.filter(g=>g.isAdmin).length} onde você é admin).</p>
+    <div class="btns"><button class="btn sec" onclick="refreshGroups()">Atualizar grupos</button>
+    <button class="btn danger" onclick="waLogout()">Desconectar este número</button></div></div>`;
+  return `<div class="card"><h2>Conecte seu WhatsApp</h2>
+    <p class="muted">Use um número de WhatsApp Business só para os grupos, não o seu pessoal. O robô funciona como "aparelho conectado", igual ao WhatsApp Web.</p>
+    ${w.qr ? `<div class="qr"><img src="${w.qr}" width="260" height="260" alt="QR code"></div>
+      <p>No celular: WhatsApp → <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b> → escaneie.</p>` : `<p>Gerando QR code… (status: ${esc(w.status)})</p>`}
+    <h3>Ou entre com código (sem QR)</h3>
+    <div class="row"><input type="text" id="phone" placeholder="Número com DDI e DDD, ex: 5562999999999"><button class="btn sec" onclick="pair()">Gerar código</button></div>
+    ${w.pairingCode ? `<p>Código: <b style="font-size:22px;letter-spacing:3px">${esc(w.pairingCode)}</b><br><span class="muted">No celular: Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone.</span></p>` : ''}
+  </div>`;
+}
+async function refreshGroups(){ await api('groups/refresh', {}); await refresh(); render(); toast('Grupos atualizados'); }
+async function waLogout(){ if(!confirm('Desconectar este número do robô?')) return; await api('wa/logout', {}); setTimeout(async()=>{await refresh();render();},2000); }
+async function pair(){ const r = await api('pairing', {phone: $('#phone').value}); if (r.error) alert(r.error); await refresh(); render(); }
+
+// ---------------- Espelhamentos ----------------
+function viewEspelhamentos(){
+  if (editing) return viewMirrorEditor();
+  const list = cfg.mirrors.map((m,i) => `<div class="item" onclick="edit(${i})">
+     <span class="tag ${m.enabled?'ok':'bad'}">${m.enabled?'ligado':'pausado'}</span>
+     <b>${esc(m.name)}</b><small>${m.sources.length} origem → ${m.targets.length} grupo(s) · ${m.stores.length} lojas</small></div>`).join('');
+  return `<div class="card"><h2>Espelhamentos</h2>
+    <p class="muted">Cada espelhamento copia as ofertas de um ou mais grupos que você participa para os seus grupos, trocando o link pelo seu.</p>
+    ${cfg.mirrors.length ? `<div class="list">${list}</div>` : '<p>Nenhum espelhamento ainda.</p>'}
+    <div class="btns"><button class="btn" onclick="newMirror()">+ Criar espelhamento</button></div></div>`;
+}
+function newMirror(){ editing = {idx: -1, m: structuredClone({...state.defaultMirror, name: 'Espelhamento ' + (cfg.mirrors.length+1)})}; render(); }
+function edit(i){ editing = {idx: i, m: structuredClone({...state.defaultMirror, ...cfg.mirrors[i]})}; render(); }
+
+function groupPicker(field, onlyAdmin){
+  const m = editing.m;
+  const groups = state.wa.groups.filter(g => !onlyAdmin || g.isAdmin);
+  if (!groups.length) return `<p class="muted">${state.wa.status==='conectado' ? (onlyAdmin ? 'Nenhum grupo em que você é admin.' : 'Nenhum grupo.') + ' <a href="#" onclick="refreshGroups();return false" style="color:var(--accent)">Atualizar grupos</a>' : 'Conecte o WhatsApp primeiro.'}</p>`;
+  return `<input type="text" placeholder="Buscar grupo…" oninput="filterList(this)"><div class="list" style="margin-top:6px">${groups.map(g => `
+    <label class="item" data-name="${esc(g.subject.toLowerCase())}"><input type="checkbox" ${m[field].includes(g.jid)?'checked':''} onchange="toggleIn('${field}','${g.jid}',this.checked)">
+    ${esc(g.subject)}<small>${g.size} membros${g.isAdmin?' · admin':''}</small></label>`).join('')}</div>`;
+}
+function filterList(inp){ const q = inp.value.toLowerCase(); inp.nextElementSibling.querySelectorAll('.item').forEach(el => el.style.display = el.dataset.name.includes(q) ? '' : 'none'); }
+function toggleIn(field, v, on){ const a = editing.m[field]; const i = a.indexOf(v); if (on && i<0) a.push(v); if (!on && i>=0) a.splice(i,1); }
+function chip(field, value, label, multi=true){
+  const m = editing.m; const cur = field.split('.').reduce((o,k)=>o[k], m);
+  const on = multi ? cur.includes(value) : cur === value;
+  return `<span class="chip ${on?'on':''}" onclick="setChip('${field}','${value}',${multi})">${label}</span>`;
+}
+function setChip(field, value, multi){
+  const keys = field.split('.'); let o = editing.m; while (keys.length>1) o = o[keys.shift()];
+  const k = keys[0];
+  if (multi) { const i = o[k].indexOf(value); i>=0 ? o[k].splice(i,1) : o[k].push(value); }
+  else o[k] = value;
+  render();
+}
+function bind(path, val){ const keys = path.split('.'); let o = editing.m; while (keys.length>1) o = o[keys.shift()]; o[keys[0]] = val; }
+
+function viewMirrorEditor(){
+  const m = editing.m, configured = state.configured;
+  const storeChips = Object.entries(state.stores).map(([k,s]) => configured.includes(k) ? chip('stores', k, s.name) : `<span class="chip off" title="Cadastre a credencial na aba Lojas">${s.name} (sem credencial)</span>`).join('');
+  const hours = (sel) => Array.from({length:24},(_,h)=>`<option ${Number(sel)===h?'selected':''} value="${h}">${String(h).padStart(2,'0')}h</option>`).join('');
+  return `<div class="card">
+   <div class="btns" style="margin:0 0 10px"><button class="btn sec" onclick="editing=null;render()">← Voltar</button></div>
+   <label>Nome</label><input type="text" value="${esc(m.name)}" oninput="bind('name',this.value)">
+   <label><input type="checkbox" ${m.enabled?'checked':''} onchange="bind('enabled',this.checked)"> Ligado</label>
+
+   <h3 class="step"><b>1</b> De onde vêm as ofertas?</h3>${groupPicker('sources', false)}
+   <label>Esperar entre ofertas da mesma origem (minutos, 0 = sem espera)</label>
+   <input type="number" min="0" value="${m.intervalMin}" oninput="bind('intervalMin',Number(this.value))">
+   <p class="muted">A primeira oferta sai na hora. Durante a espera nada sai; quando ela acaba, sai só a última oferta que chegou.</p>
+
+   <h3 class="step"><b>2</b> Para quais grupos vão?</h3>${groupPicker('targets', true)}
+   <p class="muted">Aparecem só os grupos em que o número do robô é administrador.</p>
+
+   <h3 class="step"><b>3</b> Quais lojas trocar pelo seu link?</h3><div class="chips">${storeChips}</div>
+   <label><input type="checkbox" ${m.onlyStoreLinks?'checked':''} onchange="bind('onlyStoreLinks',this.checked)"> Postar só ofertas dessas lojas</label>
+   <p class="muted">Se aparecer um link de loja que não está ligada (ou a conversão falhar), a oferta não é postada, para nunca sair o link de outra pessoa.</p>
+   <label>Passar pela página de oferta (com botão "Ver oferta") nestas lojas:</label>
+   <div class="chips">${Object.entries(state.stores).map(([k,s])=>chip('offerPage',k,s.name)).join('')}</div>
+   <p class="muted">Opcional. Precisa do endereço da página em Ajustes. A pessoa clica no botão para ir à loja (sem redirecionamento automático).</p>
+
+   <h3 class="step"><b>4</b> Como a oferta sai?</h3>
+   <div class="chips">${chip('media','original','Igual ao post (com foto/vídeo se tiver)',false)}${chip('media','text','Só texto',false)}</div>
+   <label><input type="checkbox" ${m.linkPreview?'checked':''} onchange="bind('linkPreview',this.checked)"> Prévia do link (cartão com foto) quando a oferta for só texto</label>
+   <label><input type="checkbox" ${m.noRepeatProduct?'checked':''} onchange="bind('noRepeatProduct',this.checked)"> Não repetir o mesmo produto no mesmo grupo em 24h</label>
+   <label><input type="checkbox" ${m.noRepeatPhoto?'checked':''} onchange="bind('noRepeatPhoto',this.checked)"> Não repetir a mesma foto no mesmo grupo em 24h</label>
+   <label>@ do Instagram de quem postou</label>
+   <div class="chips">${chip('mentions','replace','Trocar pelo meu',false)}${chip('mentions','remove','Só remover',false)}${chip('mentions','keep','Manter',false)}</div>
+   <label>Sites e links que não são de loja</label>
+   <div class="chips">${chip('sites','replace','Trocar pelo meu site',false)}${chip('sites','remove','Só remover',false)}${chip('sites','keep','Manter',false)}</div>
+   <p class="muted">Links de convite de grupo do WhatsApp e do Telegram são sempre removidos.</p>
+
+   <h3 class="step"><b>5</b> Quando sai?</h3>
+   <label><input type="checkbox" ${m.window.enabled?'checked':''} onchange="bind('window.enabled',this.checked);render()"> Só num horário</label>
+   ${m.window.enabled?`<div class="row"><select onchange="bind('window.from',Number(this.value))">${hours(m.window.from)}</select><select onchange="bind('window.to',Number(this.value))">${hours(m.window.to)}</select></div>`:''}
+
+   <h3 class="step"><b>6</b> Extras</h3>
+   <label>Rodapé em toda oferta</label><textarea oninput="bind('footer',this.value)" placeholder="Ex: 🎮 Mais ofertas: gamespromo.com.br/grupos">${esc(m.footer)}</textarea>
+   <label>Palavras e frases bloqueadas (uma por linha)</label><textarea oninput="bind('blockedWords',this.value)">${esc(m.blockedWords)}</textarea>
+   <p class="muted">Não importa maiúscula nem acento, e vale só a palavra inteira ("capa" não pega "capacete").</p>
+   <label>Filtro por preço e desconto (deixe vazio para não limitar)</label>
+   <div class="row"><input type="number" placeholder="Preço mínimo R$" value="${esc(m.filter.minPrice)}" oninput="bind('filter.minPrice',this.value)">
+   <input type="number" placeholder="Preço máximo R$" value="${esc(m.filter.maxPrice)}" oninput="bind('filter.maxPrice',this.value)">
+   <input type="number" placeholder="Desconto mínimo %" value="${esc(m.filter.minDiscount)}" oninput="bind('filter.minDiscount',this.value)"></div>
+   <label>Trocar ou apagar textos</label>
+   ${m.replacements.map((r,i)=>`<div class="row" style="margin-bottom:6px"><input type="text" placeholder="Trocar isto" value="${esc(r.from)}" oninput="editing.m.replacements[${i}].from=this.value"><input type="text" placeholder="Por isto (vazio apaga)" value="${esc(r.to)}" oninput="editing.m.replacements[${i}].to=this.value"><button class="btn sec" onclick="editing.m.replacements.splice(${i},1);render()">Remover</button></div>`).join('')}
+   <button class="btn sec" onclick="editing.m.replacements.push({from:'',to:''});render()">+ Outra troca</button>
+
+   <div class="btns" style="margin-top:22px"><button class="btn" onclick="saveMirror()">Salvar espelhamento</button>
+   ${editing.idx>=0?'<button class="btn danger" onclick="delMirror()">Excluir</button>':''}</div>
+  </div>
+  <div class="card"><h2>Testar este espelhamento</h2><p class="muted">Cole uma oferta como ela chega no grupo de origem. Nada é enviado.</p>
+   <textarea id="ttext" style="min-height:120px"></textarea><div class="btns"><button class="btn sec" onclick="testMirror()">Testar</button></div><div id="tres"></div></div>`;
+}
+async function saveMirror(){
+  const m = editing.m;
+  if (!m.sources.length || !m.targets.length) return alert('Escolha pelo menos 1 grupo de origem e 1 de destino.');
+  if (m.targets.some(t => m.sources.includes(t))) return alert('Um grupo não pode ser origem e destino ao mesmo tempo.');
+  if (editing.idx >= 0) cfg.mirrors[editing.idx] = m; else cfg.mirrors.push(m);
+  await save(); editing = null; render();
+}
+async function delMirror(){ if(!confirm('Excluir este espelhamento?')) return; cfg.mirrors.splice(editing.idx,1); await save(); editing=null; render(); }
+async function testMirror(){
+  $('#tres').innerHTML = '<p class="muted">Testando… (abre e converte os links)</p>';
+  const r = await api('test', {text: $('#ttext').value, mirror: editing.m});
+  $('#tres').innerHTML = r.ok ? `<p class="tag ok">Sairia assim:</p><pre>${esc(r.text)}</pre>` : `<p class="tag bad">Não sairia: ${esc(r.reason)}</p>`;
+}
+
+// ---------------- Lojas ----------------
+const CRED = {
+  mercadolivre: {title:'Mercado Livre', help:'O ML não tem API pública de links. O robô usa a sessão (cookies) da sua conta de afiliado, como faz a extensão do ScanHub. Veja o passo a passo no fim desta página.', fields:[['cookie','Cookie da sessão (cabeçalho Cookie inteiro)','password'],['tag','Etiqueta (opcional)'],['endpoint','Endereço da API (deixe vazio para o padrão)']]},
+  awin: {title:'Awin', help:'ID de publisher e token da API (Awin → Toolbox → API Credentials). As lojas aprovadas na sua conta são encontradas sozinhas.', fields:[['publisherId','ID de publisher'],['token','Token da API','password'],['overrides','Lojas extras (uma por linha: dominio.com.br=ID da loja)','textarea']]},
+  amazon: {title:'Amazon', help:'Sua tag de associado (ex: gamespromob06-20). Cadastre o grupo do WhatsApp como canal na sua conta de Associado.', fields:[['tag','Tag de afiliado']]},
+  shopee: {title:'Shopee', help:'App ID e Secret da Shopee Affiliate Open Platform (affiliate.shopee.com.br → Open API).', fields:[['appId','App ID'],['secret','Secret','password'],['subId','Sub ID (opcional, para rastrear o grupo)']]},
+  aliexpress: {title:'AliExpress', help:'App Key, App Secret e Tracking ID do AliExpress Portals (portals.aliexpress.com).', fields:[['appKey','App Key'],['appSecret','App Secret','password'],['trackingId','Tracking ID']]},
+  magalu: {title:'Magalu', help:'O nome da sua loja no Magazine Você (o que vem depois de magazinevoce.com.br/magazine).', fields:[['store','Nome da loja']]},
+};
+function viewLojas(){
+  return Object.entries(CRED).map(([k,c]) => `<div class="card"><h2>${c.title} ${state.configured.includes(k)?'<span class="tag ok">configurada</span>':'<span class="tag warn">não configurada</span>'}</h2>
+    <p class="muted">${c.help}</p>${c.fields.map(([f,l,t]) => `<label>${l}</label>${t==='textarea'?`<textarea data-k="${k}" data-f="${f}">${esc(cfg.credentials[k][f])}</textarea>`:`<input type="${t||'text'}" data-k="${k}" data-f="${f}" value="${esc(cfg.credentials[k][f])}" autocomplete="off">`}`).join('')}
+    <div class="btns"><button class="btn" onclick="saveCreds()">Salvar</button></div></div>`).join('') + `
+    <div class="card"><h2>Como pegar a sessão do Mercado Livre</h2>
+    <p>1. No Chrome do computador, entre no Mercado Livre com a conta de afiliado e abra <b>mercadolivre.com.br/afiliados/linkbuilder</b>.<br>
+    2. Aperte F12 → aba <b>Rede (Network)</b> → gere um link qualquer no gerador.<br>
+    3. Clique na chamada que aparecer (createLink) → <b>Cabeçalhos</b> → copie o valor inteiro de <b>Cookie</b> e cole acima. Se o endereço da chamada for diferente do padrão, cole no campo "Endereço da API".<br>
+    4. Trate esse cookie como uma senha. Se você trocar a senha do ML ou sair de todos os aparelhos, ele para de funcionar e é preciso repetir.</p></div>`;
+}
+async function saveCreds(){
+  document.querySelectorAll('[data-k]').forEach(el => { cfg.credentials[el.dataset.k][el.dataset.f] = el.value.trim(); });
+  await save(); render();
+}
+
+// ---------------- Testar ----------------
+function viewTestar(){
+  return `<div class="card"><h2>Converter links</h2><p class="muted">Cole um ou vários links (de qualquer afiliado) e veja o seu link de cada um.</p>
+    <textarea id="curls" style="min-height:110px" placeholder="https://meli.la/...\nhttps://amzn.to/..."></textarea>
+    <div class="btns"><button class="btn" onclick="convert()">Converter</button></div><div id="cres"></div></div>`;
+}
+async function convert(){
+  $('#cres').innerHTML = '<p class="muted">Convertendo…</p>';
+  const r = await api('convert', {urls: $('#curls').value});
+  $('#cres').innerHTML = r.map(x => `<div class="hist"><div class="muted">${esc(x.original)}</div>${x.error?`<span class="tag bad">${esc(x.error)}</span>`: x.url?`<span class="tag ok">${esc(state.stores[x.store]?.name||x.store)}</span> <b>${esc(x.url)}</b>`:`<span class="tag warn">não é de loja suportada (${esc(x.finalUrl)})</span>`}</div>`).join('') || '<p>Nenhum link encontrado.</p>';
+}
+
+// ---------------- Histórico ----------------
+async function viewHistorico(){
+  const h = await api('history');
+  const cls = {enviada:'ok', ignorada:'warn', erro:'bad'};
+  return `<div class="card"><h2>Histórico (últimas ${h.length})</h2><div class="btns" style="margin:0 0 8px"><button class="btn sec" onclick="render()">Atualizar</button></div>
+   ${h.map(x => `<div class="hist"><span class="tag ${cls[x.status]||''}">${x.status}</span> <span class="muted">${new Date(x.at).toLocaleString('pt-BR')} · ${esc(x.mirror||'')}${x.target?' · '+esc(groupName(x.target)):''}</span>
+     ${x.reason?`<div class="muted">${esc(x.reason)}</div>`:''}${x.targets?`<div class="muted">→ ${x.targets.map(t=>esc(groupName(t))).join(', ')}</div>`:''}
+     ${x.preview?`<pre>${esc(x.preview)}</pre>`:''}</div>`).join('') || '<p>Nada ainda.</p>'}</div>`;
+}
+
+// ---------------- Ajustes ----------------
+function viewAjustes(){
+  const p = cfg.profile, s = cfg.sending;
+  return `<div class="card"><h2>Seus dados</h2>
+   <label>Seu @ do Instagram</label><input type="text" id="pinsta" value="${esc(p.instagram)}" placeholder="@gamespromobr">
+   <label>Seu site (para trocar sites de outras pessoas)</label><input type="text" id="psite" value="${esc(p.site)}" placeholder="https://www.gamespromo.com.br/grupos/">
+   <label>Endereço da página de oferta (opcional)</label><input type="text" id="poffer" value="${esc(p.offerPageBase)}" placeholder="https://www.gamespromo.com.br/sistema">
+   <h3>Envio</h3><div class="row"><div><label>Espera mínima entre grupos (s)</label><input type="number" id="smin" value="${s.minDelaySec}"></div>
+   <div><label>Espera máxima entre grupos (s)</label><input type="number" id="smax" value="${s.maxDelaySec}"></div></div>
+   <p class="muted">Uma espera aleatória entre um grupo e outro ajuda a não parecer robô para o WhatsApp.</p>
+   <div class="btns"><button class="btn" onclick="saveAjustes()">Salvar</button></div></div>`;
+}
+async function saveAjustes(){
+  Object.assign(cfg.profile, {instagram: $('#pinsta').value.trim(), site: $('#psite').value.trim(), offerPageBase: $('#poffer').value.trim()});
+  Object.assign(cfg.sending, {minDelaySec: Number($('#smin').value), maxDelaySec: Number($('#smax').value)});
+  await save();
+}
+
+async function render(){
+  const views = {conexao: viewConexao, espelhamentos: viewEspelhamentos, lojas: viewLojas, testar: viewTestar, historico: viewHistorico, ajustes: viewAjustes};
+  $('#main').innerHTML = await (views[tab] || viewConexao)();
+}
+
+(async () => {
+  renderNav(); await refresh(); await render();
+  // Atualiza a tela de conexão sozinha enquanto espera o QR
+  setInterval(async () => { const before = state?.wa.status + state?.wa.qr; await refresh(false); if (tab === 'conexao' && before !== state.wa.status + state.wa.qr) render(); }, 4000);
+})();
+</script>
+</body>
+</html>

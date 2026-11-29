@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Entrar | Robô de Ofertas</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0B1220;font-family:Poppins,system-ui,sans-serif;color:#fff}
+  form{background:#111a2e;border:1px solid #1e2a44;border-radius:16px;padding:28px;width:300px}
+  h1{font-size:20px;margin:0 0 4px}p{color:#8a97b0;font-size:13px;margin:0 0 18px}
+  input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #2a3a5c;background:#0B1220;color:#fff;font-size:15px}
+  button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:10px;background:#22D3EE;color:#0B1220;font-weight:700;font-size:15px;cursor:pointer}
+  .err{color:#f87171;font-size:13px;margin-top:10px;display:none}
+</style>
+</head>
+<body>
+<form method="post" action="login">
+  <h1>Robô de Ofertas</h1>
+  <p>Games Promo · painel</p>
+  <input type="password" name="password" placeholder="Senha" autofocus required>
+  <button>Entrar</button>
+  <div class="err" id="err">Senha errada.</div>
+</form>
+<script>if(location.search.includes('erro'))document.getElementById('err').style.display='block'</script>
+</body>
+</html>

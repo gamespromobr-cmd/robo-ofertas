@@ -1,0 +1,201 @@
+// Conexão com o WhatsApp como "aparelho conectado" (Baileys).
+import path from 'node:path';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import pino from 'pino';
+import QRCode from 'qrcode';
+import makeWASocket, {
+  useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, downloadMediaMessage, Browsers,
+  jidNormalizedUser, areJidsSameUser,
+} from 'baileys';
+import { DATA_DIR } from './store.js';
+
+const AUTH_DIR = path.join(DATA_DIR, 'whatsapp-auth');
+const logger = pino({ level: process.env.WA_LOG_LEVEL || 'warn' });
+
+export class WhatsApp {
+  constructor({ onGroupMessage }) {
+    this.onGroupMessage = onGroupMessage;
+    this.sock = null;
+    this.status = 'desconectado';
+    this.qr = null; // data URL da imagem do QR
+    this.me = null;
+    this.groups = new Map(); // jid -> { subject, isAdmin, size }
+    this.channels = new Map();
+    this.retry = 0;
+    this.pairingPhone = null;
+  }
+
+  async start() {
+    fs.mkdirSync(AUTH_DIR, { recursive: true });
+    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    let version;
+    try {
+      ({ version } = await fetchLatestBaileysVersion());
+    } catch {
+      /* usa a versão padrão da biblioteca */
+    }
+    const sock = makeWASocket({
+      version,
+      auth: state,
+      logger,
+      browser: Browsers.ubuntu('Chrome'),
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+      generateHighQualityLinkPreview: true,
+    });
+    this.sock = sock;
+    this.status = 'conectando';
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', async (u) => {
+      if (u.qr) {
+        this.status = 'aguardando QR';
+        this.retry = 0;
+        this.qr = await QRCode.toDataURL(u.qr, { margin: 1, width: 300 });
+        if (this.pairingPhone && !sock.authState.creds.registered) {
+          try {
+            this.pairingCode = await sock.requestPairingCode(this.pairingPhone);
+          } catch (e) {
+            console.error('[wa] código de pareamento:', e.message);
+          }
+          this.pairingPhone = null;
+        }
+      }
+      if (u.connection === 'open') {
+        this.status = 'conectado';
+        this.qr = null;
+        this.pairingCode = null;
+        this.retry = 0;
+        this.me = sock.user;
+        console.log('[wa] conectado como', sock.user?.id);
+        this.refreshGroups().catch((e) => console.error('[wa] grupos:', e.message));
+      }
+      if (u.connection === 'close') {
+        const code = u.lastDisconnect?.error?.output?.statusCode;
+        const loggedOut = code === DisconnectReason.loggedOut;
+        console.log('[wa] conexão fechada, código', code);
+        if (loggedOut) {
+          this.status = 'desconectado (saiu do aparelho)';
+          fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+          setTimeout(() => this.start(), 2000);
+        } else {
+          this.status = 'reconectando';
+          // 515 = WhatsApp pede reinício logo após escanear; 408 = QR expirou. Os dois reconectam na hora.
+          const quick = code === DisconnectReason.restartRequired || code === DisconnectReason.timedOut;
+          const wait = quick ? 500 : Math.min(60000, 2000 * 2 ** this.retry++);
+          setTimeout(() => this.start(), wait);
+        }
+      }
+    });
+
+    sock.ev.on('groups.update', () => this.refreshGroups().catch(() => {}));
+    sock.ev.on('group-participants.update', (ev) => {
+      if (this.me && ev.participants?.some((p) => this.isMe(typeof p === 'string' ? p : p?.id))) this.refreshGroups().catch(() => {});
+    });
+
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (type !== 'notify') return;
+      for (const msg of messages) {
+        try {
+          await this.handleMessage(msg);
+        } catch (e) {
+          console.error('[wa] erro ao tratar mensagem:', e);
+        }
+      }
+    });
+  }
+
+  isMe(jid) {
+    if (!jid || !this.me) return false;
+    return areJidsSameUser(jid, this.me.id) || (this.me.lid && areJidsSameUser(jid, this.me.lid));
+  }
+
+  async refreshGroups() {
+    if (!this.sock) return;
+    const all = await this.sock.groupFetchAllParticipating();
+    const map = new Map();
+    for (const [jid, g] of Object.entries(all)) {
+      const meP = g.participants?.find((p) => this.isMe(p.id) || this.isMe(p.lid) || this.isMe(p.phoneNumber));
+      map.set(jid, {
+        jid,
+        subject: g.subject,
+        size: g.participants?.length || g.size || 0,
+        isAdmin: !!meP?.admin,
+        announce: !!g.announce,
+      });
+    }
+    this.groups = map;
+    return map;
+  }
+
+  listGroups() {
+    return [...this.groups.values()].sort((a, b) => a.subject.localeCompare(b.subject, 'pt-BR'));
+  }
+
+  async requestPairing(phone) {
+    this.pairingPhone = phone.replace(/\D/g, '');
+    if (this.sock && !this.sock.authState.creds.registered) {
+      this.pairingCode = await this.sock.requestPairingCode(this.pairingPhone);
+      this.pairingPhone = null;
+    }
+    return this.pairingCode;
+  }
+
+  async logout() {
+    try {
+      await this.sock?.logout();
+    } catch {
+      /* ignora */
+    }
+  }
+
+  async handleMessage(msg) {
+    const jid = msg.key?.remoteJid;
+    if (!jid || !jid.endsWith('@g.us') && !jid.endsWith('@newsletter')) return;
+    if (msg.key.fromMe) return; // não reprocessa o que nós mesmos mandamos
+    const m = unwrap(msg.message);
+    if (!m) return;
+    const text =
+      m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.videoMessage?.caption || '';
+    const mediaType = m.imageMessage ? 'image' : m.videoMessage ? 'video' : null;
+    let imageHash = null;
+    if (m.imageMessage?.fileSha256) imageHash = Buffer.from(m.imageMessage.fileSha256).toString('hex');
+    const getMedia = mediaType
+      ? () => downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: this.sock.updateMediaMessage })
+      : null;
+    await this.onGroupMessage({ source: jid, text, mediaType, getMedia, imageHash, raw: msg });
+  }
+
+  async sendToGroup(jid, { text, image, video, linkPreview }) {
+    if (!this.sock || this.status !== 'conectado') throw new Error('WhatsApp não conectado');
+    if (image) return this.sock.sendMessage(jid, { image, caption: text });
+    if (video) return this.sock.sendMessage(jid, { video, caption: text });
+    if (!linkPreview) return this.sock.sendMessage(jid, { text, linkPreview: null });
+    return this.sock.sendMessage(jid, { text });
+  }
+
+  snapshot() {
+    return {
+      status: this.status,
+      qr: this.qr,
+      pairingCode: this.pairingCode || null,
+      me: this.me ? { id: jidNormalizedUser(this.me.id), name: this.me.name } : null,
+      groups: this.listGroups(),
+    };
+  }
+}
+
+function unwrap(message) {
+  let m = message;
+  for (let i = 0; i < 5 && m; i++) {
+    const inner =
+      m.ephemeralMessage?.message || m.viewOnceMessage?.message || m.viewOnceMessageV2?.message ||
+      m.documentWithCaptionMessage?.message || m.editedMessage?.message;
+    if (!inner) break;
+    m = inner;
+  }
+  return m;
+}
+
+export const hashBuffer = (b) => crypto.createHash('sha256').update(b).digest('hex');
