@@ -164,25 +164,17 @@ export class WhatsApp {
     let getMedia = mediaType
       ? () => downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: this.sock.updateMediaMessage })
       : null;
-    // Muitos grupos postam a foto como "prévia do link" (texto com imagem grande em cima), não como foto.
-    // Baixa a imagem da prévia (alta qualidade) ou, se não der, a miniatura que vem junto da mensagem.
+    // Muitos grupos postam a foto como "prévia do link" (texto com imagem em cima), não como foto.
+    // Usamos só a miniatura que já vem dentro da mensagem (poucos KB, sem baixar nada), para mostrar no Feed
+    // enquanto o link da loja não é encontrado. Com o link da loja, o Feed passa a mostrar a foto da própria loja.
     let fromPreview = false;
     const ext = m.extendedTextMessage;
-    if (!mediaType && ext && (ext.thumbnailDirectPath || ext.jpegThumbnail?.length)) {
+    if (!mediaType && ext?.jpegThumbnail?.length) {
       mediaType = 'image';
       fromPreview = true;
       if (ext.thumbnailSha256) imageHash = Buffer.from(ext.thumbnailSha256).toString('hex');
-      const small = ext.jpegThumbnail?.length ? Buffer.from(ext.jpegThumbnail) : null;
-      getMedia = async () => {
-        if (ext.thumbnailDirectPath && ext.mediaKey) {
-          try {
-            const buf = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: this.sock.updateMediaMessage });
-            if (buf?.length) return buf;
-          } catch { /* usa a miniatura */ }
-        }
-        if (small) return small;
-        throw new Error('prévia sem imagem');
-      };
+      const small = Buffer.from(ext.jpegThumbnail);
+      getMedia = async () => small;
     }
     await this.onGroupMessage({ source: jid, text, mediaType, getMedia, imageHash, fromPreview, raw: msg });
   }

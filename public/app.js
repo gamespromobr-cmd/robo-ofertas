@@ -40,7 +40,8 @@ const brl = (n) => (n == null || n === '' ? '' : 'R$ ' + Number(n).toLocaleStrin
 const store = (s) => STORE_NAME[s] || s || '—';
 const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : `há ${Math.round(m / 1440)} d`; };
 const dt = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-const imgOf = (o) => (o.image_path ? `img/${o.image_path}` : o.image_url || '');
+// Foto da loja (direto do site da loja, sem guardar nada) tem prioridade; a miniatura do grupo é só reserva
+const imgOf = (o) => o.image_url || (o.image_path ? `img/${o.image_path}` : '');
 const groupName = (jid) => S.state?.wa.groups.find((g) => g.jid === jid)?.subject || jid;
 
 async function api(path, body, method) {
@@ -178,7 +179,7 @@ function offerCard(o, { selectable = true, isNew = false } = {}) {
   const b = BADGE[o.badge];
   return `<div class="offer ${feedSel.has(o.id) ? 'sel' : ''} ${o.badge || ''} ${isNew ? 'novo' : ''}" id="of-${o.id}">${isNew ? '<span class="novo-tag">NOVA</span>' : ''}
    ${b ? `<div class="ribbon b-${o.badge}"><span>⚡ ${b[0]}</span><span>${o.badge_drop != null && o.badge !== 'imperdivel' ? 'CAIU ' + Math.round(o.badge_drop * 100) + '%' : b[1].toUpperCase()}</span></div>` : ''}
-   <div class="img">${imgOf(o) ? `<img src="${esc(imgOf(o))}" loading="lazy" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'noimg',textContent:'sem foto'}))">` : '<span class="noimg">sem foto</span>'}
+   <div class="img">${imgOf(o) ? `<img src="${esc(imgOf(o))}" loading="lazy" referrerpolicy="no-referrer" alt="" ${o.image_url && o.image_path ? `data-alt="img/${esc(o.image_path)}"` : ''} onerror="if(this.dataset.alt){this.src=this.dataset.alt;delete this.dataset.alt}else this.replaceWith(Object.assign(document.createElement('span'),{className:'noimg',textContent:'sem foto'}))">` : '<span class="noimg">sem foto</span>'}
     ${selectable && o.status === 'ok' ? `<input type="checkbox" class="ck" ${feedSel.has(o.id) ? 'checked' : ''} onchange="toggleSel(${o.id},this.checked)">` : ''}
     ${disc ? `<span class="off">-${disc}%</span>` : ''}</div>
    <div class="body">

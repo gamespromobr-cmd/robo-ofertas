@@ -103,7 +103,7 @@ export async function resolveOffer(offerId) {
           productUrl = found.url;
           fields = {
             match_score: Math.round(found.score * 100) / 100,
-            image_url: o.image_path ? o.image_url : found.image,
+            image_url: found.image || null,
             affiliate_url: found.affiliateUrl || null,
           };
           note.push(`achado pela busca (${Math.round(found.score * 100)}% parecido)`);
@@ -130,7 +130,18 @@ export async function resolveOffer(offerId) {
     .run(store, productUrl, key, status, note.join(' · ') || null, badge, drop,
       fields.match_score ?? null, fields.image_url ?? null, fields.affiliate_url ?? null, Date.now(), offerId);
   if (productUrl) await fillStorePhoto(offerId);
+  if (fields.image_url) dropGroupPhoto(offerId);
   return db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
+}
+
+// Achou a foto da loja (endereço da imagem, sem baixar): a cópia da foto do grupo não serve mais
+function dropGroupPhoto(offerId) {
+  if (getConfig().images?.groupPhoto === 'usar') return;
+  const o = db.prepare("SELECT image_path FROM offers WHERE id = ? AND source = 'grupo'").get(offerId);
+  if (!o?.image_path) return;
+  db.prepare('UPDATE offers SET image_path = NULL WHERE id = ?').run(offerId);
+  const still = db.prepare('SELECT 1 FROM offers WHERE image_path = ?').get(o.image_path);
+  if (!still) fs.rm(path.join(IMAGES_DIR, o.image_path), { force: true }, () => {});
 }
 
 // Foto da própria loja (a foto que vem do grupo de origem costuma ter a marca e o QR code de outro grupo)
@@ -139,7 +150,10 @@ export async function fillStorePhoto(offerId) {
   if (!o || o.image_url || !o.product_url) return;
   try {
     const info = await fetchProductInfo(o.product_url);
-    if (info?.image && /^https?:\/\//.test(info.image)) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(info.image, offerId);
+    if (info?.image && /^https?:\/\//.test(info.image)) {
+      db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(info.image, offerId);
+      dropGroupPhoto(offerId);
+    }
   } catch { /* loja não deixou ler a página: segue sem foto da loja */ }
 }
 
