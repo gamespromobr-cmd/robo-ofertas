@@ -88,3 +88,8 @@ test('gera foto com cabeçalho e colagem', async () => {
   const c = await renderCollage([{ id: 1 }, { id: 2 }]);
   assert.ok(a.length > 1000 && c.length > 1000);
 });
+
+test('Feed filtra várias categorias e lojas de uma vez', () => {
+  const r = feed.listFeed({ hours: 24, category: 'Games,Outros', store: 'amazon,kabum,aliexpress' });
+  assert.ok(r.rows.every((o) => ['Games', 'Outros'].includes(o.category) && ['amazon', 'kabum', 'aliexpress'].includes(o.store)));
+});

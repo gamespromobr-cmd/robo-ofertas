@@ -38,6 +38,8 @@ const DEFAULT_CONFIG = {
   wordpress: { enabled: false, url: 'https://www.gamespromo.com.br', user: '', appPassword: '', status: 'publish', metaMap: '{}', auto: true },
   // Espelhamentos
   mirrors: [],
+  feedAllGroups: true, // Feed lê todos os grupos em que o número não é admin
+  feedExclude: [], // grupos que não entram no Feed mesmo com "todos" ligado
   // Envio
   sending: { minDelaySec: 4, maxDelaySec: 9 },
 };

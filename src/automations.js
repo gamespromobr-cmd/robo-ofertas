@@ -7,7 +7,7 @@ export const DEFAULT_AUTOMATION = {
   targets: [],              // grupos de destino
   stores: [],               // vazio = todas as lojas configuradas
   categories: [],           // vazio = todas
-  onlyGames: true,          // só games, PC e hardware
+  onlyGames: false,         // só games, PC e hardware
   keywords: '',             // se preenchido, o título precisa ter uma destas (uma por linha)
   blockedWords: '',
   sourceGroups: [],         // vazio = qualquer grupo monitorado

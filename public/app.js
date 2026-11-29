@@ -26,7 +26,11 @@ const STATUS = { ok: ['pronta', 'ok'], sem_link: ['precisa do link', 'warn'], se
 let page = location.hash.slice(1) || 'inicio';
 let S = { state: null, cfg: null };
 let feedSel = new Set();
-let feedQuery = { hours: 24, status: 'todas_afiliaveis', sort: 'recentes', games: '' };
+let feedQuery = { hours: 24, status: 'todas_afiliaveis', sort: 'recentes' };
+try { const saved = JSON.parse(localStorage.getItem('feedQuery') || 'null'); if (saved) { delete saved.games; feedQuery = { ...feedQuery, ...saved }; } } catch {}
+const FEED_EVERY = 25;
+let feedCountdown = FEED_EVERY;
+let feedSeenMax = 0;
 let editing = null;
 let feedTimer = null;
 
@@ -127,33 +131,52 @@ async function pInicio() {
 }
 
 // ---------- Feed ----------
+const CAT_ICON = { 'Alimentos e Bebidas': '🍫', 'Animais e Pet': '🐾', Automotivo: '🚗', 'Bebê e Criança': '🍼', 'Brinquedos e Hobbies': '🧸', 'Câmeras e Acessórios': '📷', 'Construção e Jardim': '🪴', 'Cursos e Aulas': '🎓', Eletrodomésticos: '🧊', 'Eletrônicos e Áudio': '🎧', Eletroportáteis: '🍳', 'Esportes e Fitness': '🏋️', Farmácia: '💊', Ferramentas: '🔧', Games: '🎮', Informática: '💻', 'Instrumentos Musicais': '🎸', 'Joias e Relógios': '⌚', 'Livros e Revistas': '📚', 'Moda e Acessório': '👕', 'Moda Esportiva': '👟', 'Móveis e Decoração': '🛋️', 'Papelaria e Escritório': '✏️', 'Passagem Aérea': '✈️', Perfumes: '🌸', 'Perfumes e Beleza': '💄', 'Saúde e Bem-estar': '❤️', Smartphones: '📱', 'Software e Apps': '💿', 'Streaming e Assinaturas': '📺', 'Transporte e Mobilidade': '🛴', 'TV e Video': '🖥️', 'Utilidades Domésticas': '🏠', 'Viagem e Turismo': '🧳', Outros: '📦' };
+// Caixa de seleção múltipla com busca (como os filtros do Afilimais)
+function msel(id, placeholder, options, selected = []) {
+  const sel = new Set(selected);
+  return `<div class="msel" id="${id}" data-ph="${esc(placeholder)}"><button type="button" class="msel-btn" onclick="toggleMsel('${id}',event)"><span>${mselLabel(placeholder, selected.length)}</span><span>▾</span></button>
+   <div class="msel-pop"><input type="text" placeholder="Buscar…" oninput="mselFilter(this)">
+    <label class="msel-all"><input type="checkbox" onchange="mselAll('${id}',this.checked)" ${selected.length && selected.length === options.length ? 'checked' : ''}> (Selecionar todos)</label>
+    <div class="msel-list">${options.map(([v, l]) => `<label data-n="${esc(l.toLowerCase())}"><input type="checkbox" value="${esc(v)}" ${sel.has(v) ? 'checked' : ''} onchange="mselCount('${id}')"> ${esc(l)}</label>`).join('')}</div></div></div>`;
+}
+function mselLabel(ph, n) { return n ? `${ph.replace(/^Filtro por /, '')}: ${n} selecionada(s)` : ph; }
+function mselVals(id) { return [...document.querySelectorAll(`#${id} .msel-list input:checked`)].map((i) => i.value); }
+function mselCount(id) { const el = $('#' + id); el.querySelector('.msel-btn span').textContent = mselLabel(el.dataset.ph, mselVals(id).length); }
+function mselAll(id, on) { document.querySelectorAll(`#${id} .msel-list label`).forEach((l) => { if (l.style.display !== 'none') l.querySelector('input').checked = on; }); mselCount(id); }
+function mselFilter(inp) { const q = inp.value.toLowerCase(); inp.parentElement.querySelectorAll('.msel-list label').forEach((l) => (l.style.display = l.dataset.n.includes(q) ? '' : 'none')); }
+function toggleMsel(id, ev) { ev.stopPropagation(); const el = $('#' + id); const open = !el.classList.contains('open'); document.querySelectorAll('.msel.open').forEach((m) => m.classList.remove('open')); el.classList.toggle('open', open); }
+document.addEventListener('click', (e) => { if (!e.target.closest('.msel')) { const had = document.querySelector('.msel.open'); document.querySelectorAll('.msel.open').forEach((m) => m.classList.remove('open')); if (had && page === 'feed') applyFeed(true); } });
+
 function feedFilters() {
   const q = feedQuery;
   const opt = (arr, v) => arr.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${l}</option>`).join('');
-  return `<div class="card"><div class="filters">
-    <input type="text" id="f-q" placeholder="Buscar pelo nome do produto…" value="${esc(q.q || '')}" onkeydown="if(event.key==='Enter')applyFeed()">
-    <select id="f-store">${opt([['', 'Todas as lojas'], ...storeOpts(), ['kabum', 'KaBuM!']], q.store)}</select>
-    <select id="f-cat">${opt([['', 'Todas as categorias'], ...S.state.categories.map((c) => [c, c])], q.category)}</select>
-    <select id="f-hours">${opt([[3, 'Últimas 3h'], [6, 'Últimas 6h'], [24, 'Últimas 24h'], [72, 'Últimos 3 dias'], [168, 'Últimos 7 dias']], q.hours)}</select>
-    <select id="f-status">${opt([['todas_afiliaveis', 'Todas (minhas lojas)'], ['prontas', 'Só prontas'], ['sem_link', 'Precisam do link'], ['sem_afiliacao', 'Sem afiliação']], q.status)}</select>
-    <select id="f-sort">${opt([['recentes', 'Mais recentes'], ['desconto', 'Maior desconto'], ['menor_preco', 'Menor preço']], q.sort)}</select>
-  </div>
-  <div class="row" style="margin-top:8px;grid-template-columns:auto auto 1fr auto">
-    <label class="inline"><input type="checkbox" id="f-games" ${q.games === '1' ? 'checked' : ''}> Só games, PC e hardware</label>
-    <select id="f-badge" style="width:auto">${opt([['', 'Qualquer selo'], ['imperdivel', 'Imperdível'], ['excelente', 'Excelente'], ['bom', 'Bom preço']], q.badge)}</select>
-    <span></span><button class="btn" onclick="applyFeed()">Buscar</button>
+  const split = (v) => String(v || '').split(',').filter(Boolean);
+  return `<div class="card"><div class="row" style="grid-template-columns:1fr auto">
+    <input type="text" id="f-q" placeholder="🔍 Buscar por nome do produto…" value="${esc(q.q || '')}" onkeydown="if(event.key==='Enter')applyFeed()"><button class="btn" onclick="applyFeed()">Buscar</button></div>
+  <div class="filters" style="margin-top:10px">
+    ${msel('f-cat', 'Filtro por Categoria', S.state.categories.map((c) => [c, `${CAT_ICON[c] || '•'} ${c}`]), split(q.category))}
+    ${msel('f-store', 'Filtro por Loja', [...storeOpts(), ['kabum', 'KaBuM!']], split(q.store))}
+    <select id="f-hours" onchange="applyFeed()">${opt([[1, 'Última hora'], [3, 'Últimas 3h'], [6, 'Últimas 6h'], [12, 'Últimas 12h'], [24, 'Últimas 24h'], [72, 'Últimos 3 dias'], [168, 'Últimos 7 dias']], q.hours)}</select>
+    <select id="f-sort" onchange="applyFeed()">${opt([['recentes', 'Mais recentes'], ['desconto', 'Maior desconto'], ['menor_preco', 'Menor preço']], q.sort)}</select>
+    <select id="f-status" onchange="applyFeed()">${opt([['todas_afiliaveis', 'Todas as ofertas (minhas lojas)'], ['prontas', 'Prontas para publicar'], ['sem_link', 'Precisam do link'], ['sem_afiliacao', 'Lojas sem afiliação']], q.status)}</select>
+    <select id="f-badge" onchange="applyFeed()">${opt([['', 'Qualquer selo'], ['imperdivel', 'Imperdível'], ['excelente', 'Excelente'], ['bom', 'Bom preço']], q.badge)}</select>
   </div></div>
-  <div class="legend">${Object.entries(BADGE).map(([k, [t, d]]) => `<span><span class="bdg b-${k}">${t}</span> ${d}</span>`).join('')}<span style="margin-left:auto">Atualiza sozinho a cada 30 s</span></div>`;
+  <div class="legend">${Object.entries(BADGE).map(([k, [t, d]]) => `<span><span class="bdg b-${k}">${t}</span> ${d}</span>`).join('')}
+   <span style="margin-left:auto" class="muted" id="f-count">Atualizando em ${FEED_EVERY}s</span><button class="btn ghost sm" onclick="loadFeedGrid()">Atualizar</button></div>`;
 }
-function applyFeed() {
-  feedQuery = { q: $('#f-q').value, store: $('#f-store').value, category: $('#f-cat').value, hours: $('#f-hours').value, status: $('#f-status').value, sort: $('#f-sort').value, games: $('#f-games').checked ? '1' : '', badge: $('#f-badge').value };
+function applyFeed(quiet) {
+  feedQuery = { q: $('#f-q').value, store: mselVals('f-store').join(','), category: mselVals('f-cat').join(','), hours: $('#f-hours').value, status: $('#f-status').value, sort: $('#f-sort').value, badge: $('#f-badge').value };
+  try { localStorage.setItem('feedQuery', JSON.stringify(feedQuery)); } catch {}
+  if (quiet) return loadFeedGrid();
   feedSel.clear(); render();
 }
-function offerCard(o, { selectable = true } = {}) {
+
+function offerCard(o, { selectable = true, isNew = false } = {}) {
   const [stLabel, stCls] = STATUS[o.status] || [o.status, ''];
   const disc = o.discount || (o.old_price && o.price ? Math.round((1 - o.price / o.old_price) * 100) : null);
   const b = BADGE[o.badge];
-  return `<div class="offer ${feedSel.has(o.id) ? 'sel' : ''} ${o.badge || ''}" id="of-${o.id}">
+  return `<div class="offer ${feedSel.has(o.id) ? 'sel' : ''} ${o.badge || ''} ${isNew ? 'novo' : ''}" id="of-${o.id}">${isNew ? '<span class="novo-tag">NOVA</span>' : ''}
    ${b ? `<div class="ribbon b-${o.badge}"><span>⚡ ${b[0]}</span><span>${o.badge_drop != null && o.badge !== 'imperdivel' ? 'CAIU ' + Math.round(o.badge_drop * 100) + '%' : b[1].toUpperCase()}</span></div>` : ''}
    <div class="img">${imgOf(o) ? `<img src="${esc(imgOf(o))}" loading="lazy" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'noimg',textContent:'sem foto'}))">` : '<span class="noimg">sem foto</span>'}
     ${selectable && o.status === 'ok' ? `<input type="checkbox" class="ck" ${feedSel.has(o.id) ? 'checked' : ''} onchange="toggleSel(${o.id},this.checked)">` : ''}
@@ -191,7 +214,15 @@ async function savePaste(id) { await guard(async () => { const o = await api(`of
 
 async function pFeed() {
   clearInterval(feedTimer);
-  feedTimer = setInterval(() => { if (page === 'feed' && !$('#modal:not(.hidden)')) loadFeedGrid(); }, 30000);
+  feedCountdown = FEED_EVERY;
+  // Contagem regressiva e atualização automática (pausa com janela aberta ou filtro aberto)
+  feedTimer = setInterval(() => {
+    if (page !== 'feed') return clearInterval(feedTimer);
+    if ($('#modal:not(.hidden)') || document.querySelector('.msel.open')) return;
+    feedCountdown--;
+    const c = $('#f-count'); if (c) c.textContent = `Atualizando em ${Math.max(0, feedCountdown)}s`;
+    if (feedCountdown <= 0) loadFeedGrid();
+  }, 1000);
   setTimeout(loadFeedGrid, 0);
   return `<div class="tabs"><button class="on">Geral</button><button onclick="location.hash='shopee'">Shopee (garimpo)</button></div>
    ${feedFilters()}<div id="feed-grid"><p class="muted">Carregando…</p></div>
@@ -199,11 +230,15 @@ async function pFeed() {
 }
 async function loadFeedGrid() {
   const qs = new URLSearchParams(Object.entries(feedQuery).filter(([, v]) => v !== '' && v != null)).toString();
+  feedCountdown = FEED_EVERY;
   const r = await api('feed?' + qs + '&limit=80');
   S.feedRows = r.rows;
   const g = $('#feed-grid'); if (!g) return;
-  g.innerHTML = `<p class="muted">${r.total} ofertas</p>` + (r.rows.length ? `<div class="grid">${r.rows.map((o) => offerCard(o)).join('')}</div>`
-    : `<div class="card"><p>Nenhuma oferta com esses filtros.</p><p class="muted">O Feed se enche com as ofertas dos grupos que você escolher em <a href="#whatsapp">WhatsApp e Grupos → Monitorar no Feed</a>, com o garimpo da <a href="#shopee">Shopee</a> e com o que você cadastrar em <a href="#publicar">Publicar Oferta</a>.</p></div>`);
+  const prevMax = feedSeenMax;
+  feedSeenMax = Math.max(feedSeenMax, ...r.rows.map((o) => o.created_at), 0);
+  const fresh = prevMax ? r.rows.filter((o) => o.created_at > prevMax).length : 0;
+  g.innerHTML = `<p class="muted">${r.total} ofertas${fresh ? ` · <b style="color:var(--accent)">${fresh} nova(s)</b>` : ''} · atualizado às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</p>` + (r.rows.length ? `<div class="grid">${r.rows.map((o) => offerCard(o, { isNew: prevMax && o.created_at > prevMax })).join('')}</div>`
+    : `<div class="card"><p>Nenhuma oferta com esses filtros.</p><p class="muted">O Feed se enche com as ofertas dos grupos de promoção em que o número do robô está (todos os grupos em que ele não é admin entram sozinhos; veja <a href="#whatsapp">WhatsApp e Grupos</a>), com o garimpo da <a href="#shopee">Shopee</a> e com o que você cadastrar em <a href="#publicar">Publicar Oferta</a>.</p></div>`);
   renderBulk();
 }
 
@@ -520,16 +555,26 @@ function pWhatsapp() {
        <h3>Ou com código</h3><div class="row" style="grid-template-columns:1fr auto"><input type="text" id="phone" placeholder="5562999999999"><button class="btn sec" onclick="pair()">Gerar código</button></div>
        ${w.pairingCode ? `<p>Código: <b style="font-size:22px;letter-spacing:3px">${esc(w.pairingCode)}</b></p>` : ''}</div>`;
   const fs = new Set(S.cfg.feedSources || []);
+  const all = S.cfg.feedAllGroups !== false;
+  const excl = new Set(S.cfg.feedExclude || []);
+  const own = new Set([...(S.cfg.lists || []).flatMap((l) => l.jids), ...S.cfg.mirrors.flatMap((m) => m.targets)]);
+  const inFeed = (g) => fs.has(g.jid) || (all && !g.isAdmin && !own.has(g.jid) && !excl.has(g.jid));
   const groups = w.groups || [];
-  return conn + (groups.length ? `<div class="card"><h2>Grupos</h2><p class="muted">Marque <b>Monitorar no Feed</b> nos grupos de onde vêm ofertas (ex.: Desconto em Games). Tudo o que for postado neles entra no Feed. Os grupos marcados como admin são os que o robô pode usar como destino.</p>
+  return conn + (groups.length ? `<div class="card"><h2>Grupos</h2><label class="inline"><input type="checkbox" ${all ? 'checked' : ''} onchange="S.cfg.feedAllGroups=this.checked;saveCfg('Salvo ✔').then(render)"> <b>Monitorar no Feed todos os grupos em que o número não é admin</b></label>
+     <p class="muted">Quanto mais grupos de promoção o número do robô participar (de games, de tecnologia, de ofertas em geral), mais ofertas chegam no Feed, a qualquer hora. Seus grupos (onde ele é admin) nunca entram. Desmarque um grupo abaixo para tirá-lo do Feed.</p>
      <input type="text" placeholder="Buscar grupo…" oninput="filterRows(this)"><table id="g-table"><tr><th>Grupo</th><th>Membros</th><th>Admin</th><th>Monitorar no Feed</th></tr>
-     ${groups.map((g) => `<tr data-name="${esc(g.subject.toLowerCase())}"><td>${esc(g.subject)}</td><td>${g.size}</td><td>${g.isAdmin ? '✔' : ''}</td><td><input type="checkbox" ${fs.has(g.jid) ? 'checked' : ''} onchange="toggleFeedSource('${g.jid}',this.checked)"></td></tr>`).join('')}</table></div>
+     ${groups.map((g) => `<tr data-name="${esc(g.subject.toLowerCase())}"><td>${esc(g.subject)}</td><td>${g.size}</td><td>${g.isAdmin ? '✔' : ''}</td><td><input type="checkbox" ${inFeed(g) ? 'checked' : ''} onchange="toggleFeedSource('${g.jid}',this.checked)"></td></tr>`).join('')}</table></div>
    <div class="card"><h2>Listas de disparo</h2><p class="muted">Junte seus grupos numa lista (ex.: "Todos os grupos de ofertas") e escolha a lista ao publicar, no Divulgador ou no Espelhamento: cada oferta sai em todos os grupos da lista, um depois do outro. Quando você abrir um grupo novo, é só colocá-lo na lista.</p>
      ${(S.cfg.lists || []).map((l, i) => `<div class="item"><b>${esc(l.name)}</b><small>${l.jids.length} grupos</small><button class="btn ghost sm" onclick="editList(${i})">Editar</button><button class="btn ghost sm" onclick="delList(${i})">✕</button></div>`).join('')}
      <h3>Nova lista</h3><input type="text" id="l-name" placeholder="Nome da lista">${groupPicker('l-groups', [], { onlyAdmin: true })}<div class="btns"><button class="btn sec" onclick="addList()">Criar lista</button></div></div>` : '');
 }
 function filterRows(inp) { const q = inp.value.toLowerCase(); document.querySelectorAll('#g-table tr[data-name]').forEach((r) => (r.style.display = r.dataset.name.includes(q) ? '' : 'none')); }
-async function toggleFeedSource(jid, on) { const s = new Set(S.cfg.feedSources || []); on ? s.add(jid) : s.delete(jid); S.cfg.feedSources = [...s]; await saveCfg(on ? 'Monitorando no Feed ✔' : 'Removido do Feed'); }
+async function toggleFeedSource(jid, on) {
+  const s = new Set(S.cfg.feedSources || []); const x = new Set(S.cfg.feedExclude || []);
+  if (on) { s.add(jid); x.delete(jid); } else { s.delete(jid); x.add(jid); }
+  S.cfg.feedSources = [...s]; S.cfg.feedExclude = [...x];
+  await saveCfg(on ? 'Monitorando no Feed ✔' : 'Removido do Feed');
+}
 async function addList() { const jids = pickedGroups('l-groups').filter((j) => !j.startsWith('list:')); if (!$('#l-name').value || !jids.length) return toast('Dê um nome e escolha grupos', true); S.cfg.lists = [...(S.cfg.lists || []), { name: $('#l-name').value, jids }]; await saveCfg(); render(); }
 async function delList(i) { if (!confirm('Excluir a lista? Divulgadores e espelhamentos que usam a lista deixam de enviar para ela.')) return; S.cfg.lists.splice(i, 1); await saveCfg(); render(); }
 function editList(i) {

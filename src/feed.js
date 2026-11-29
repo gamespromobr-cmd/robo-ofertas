@@ -252,8 +252,10 @@ export function listFeed(q = {}) {
   else if (q.status === 'sem_link') where.push("status = 'sem_link'");
   else if (q.status === 'todas_afiliaveis') where.push("status != 'sem_afiliacao' AND status != 'ignorada'");
   else if (q.status === 'sem_afiliacao') where.push("status = 'sem_afiliacao'");
-  if (q.store) { where.push('store = ?'); args.push(q.store); }
-  if (q.category) { where.push('category = ?'); args.push(q.category); }
+  const multi = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (multi(q.store).length) { const v = multi(q.store); where.push(`store IN (${v.map(() => '?').join(',')})`); args.push(...v); }
+  if (multi(q.category).length) { const v = multi(q.category); where.push(`category IN (${v.map(() => '?').join(',')})`); args.push(...v); }
+  if (q.since) { where.push('created_at > ?'); args.push(Number(q.since)); }
   if (q.games === '1') where.push('is_games = 1');
   if (q.badge) { where.push('badge = ?'); args.push(q.badge); }
   if (q.minDiscount) { where.push('discount >= ?'); args.push(Number(q.minDiscount)); }

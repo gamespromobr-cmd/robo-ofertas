@@ -21,7 +21,11 @@ const wa = new WhatsApp({
     const m = { ...msg, getMedia };
     const cfg = getConfig();
     const monitored = new Set([...(cfg.feedSources || []), ...cfg.mirrors.filter((x) => x.enabled).flatMap((x) => x.sources)]);
-    if (monitored.has(msg.source)) {
+    // "Monitorar todos": todo grupo em que o número não é admin (os grupos de ofertas dos outros) entra no Feed
+    const g = wa.groups.get(msg.source);
+    const own = new Set([...(cfg.lists || []).flatMap((l) => l.jids), ...cfg.mirrors.flatMap((x) => x.targets)]);
+    const auto = cfg.feedAllGroups !== false && g && !g.isAdmin && !own.has(msg.source) && !(cfg.feedExclude || []).includes(msg.source);
+    if (monitored.has(msg.source) || auto) {
       ingestMessage({ ...m, sourceName: wa.groups.get(msg.source)?.subject || msg.source }).catch((e) => console.error('[feed]', e));
     }
     await mirrorer.onGroupMessage(m);

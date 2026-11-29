@@ -132,5 +132,6 @@ test('Divulgador: regras', () => {
   assert.equal(matchesRules(o, { ...c, badges: ['imperdivel'] }), 'sem o selo exigido');
   assert.equal(matchesRules(o, { ...c, keywords: 'ps5\nxbox' }), null);
   assert.equal(matchesRules(o, { ...c, blockedWords: 'elden ring' }), 'palavra bloqueada');
-  assert.equal(matchesRules({ ...o, is_games: 0 }, c), 'não é de games');
+  assert.equal(matchesRules({ ...o, is_games: 0 }, c), null);
+  assert.equal(matchesRules({ ...o, is_games: 0 }, { ...c, onlyGames: true }), 'não é de games');
 });

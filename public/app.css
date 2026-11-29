@@ -94,3 +94,17 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 @media(max-width:900px){aside{position:fixed;left:-250px;z-index:10;transition:left .2s}body.nav-open aside{left:0}#menu-btn{display:inline-block}.filters{grid-template-columns:1fr 1fr}main{padding:16px}}
 nav a .badge:empty{display:none}
 .offer .acts .btn[title="Ignorar"]{flex:0 0 38px}
+.msel{position:relative}
+.msel-btn{width:100%;display:flex;justify-content:space-between;gap:8px;padding:9px 10px;border-radius:9px;border:1px solid #2a3a5c;background:var(--bg);color:var(--text);font:inherit;cursor:pointer;text-align:left}
+.msel-btn span:first-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.msel-pop{display:none;position:absolute;z-index:20;top:calc(100% + 4px);left:0;min-width:100%;width:290px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.msel.open .msel-pop{display:block}
+.msel-pop label{display:flex;gap:8px;align-items:center;padding:6px 6px;border-radius:6px;cursor:pointer;font-size:13.5px}
+.msel-pop label:hover{background:var(--card2)}
+.msel-list{max-height:300px;overflow:auto;margin-top:2px}
+.msel-all{border-bottom:1px solid var(--line);margin-top:6px}
+.offer{position:relative}
+.offer.novo{box-shadow:0 0 0 2px var(--accent)}
+.novo-tag{position:absolute;z-index:3;top:8px;left:50%;transform:translateX(-50%);background:var(--accent);color:var(--bg);font-weight:800;font-size:11px;padding:2px 8px;border-radius:99px}
+.filters{grid-template-columns:repeat(3,1fr)}
+@media (max-width:800px){.filters{grid-template-columns:1fr 1fr}}
