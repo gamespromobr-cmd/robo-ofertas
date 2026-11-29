@@ -694,7 +694,9 @@ function pConfig() {
       <div class="row"><div><label>Endereço do site</label><input type="url" id="w-url" value="${esc(w.url)}"></div><div><label>Usuário</label><input type="text" id="w-user" value="${esc(w.user)}" placeholder="gp-editor"></div></div>
       <label>Senha de aplicativo</label><input type="password" id="w-pass" value="${esc(w.appPassword)}" autocomplete="off"><p class="muted">WordPress → Usuários → Perfil → Senhas de aplicativo → nome "robo".</p>
       <div class="row"><div><label>As ofertas entram</label><select id="w-status"><option value="publish" ${w.status !== 'draft' ? 'selected' : ''}>Publicadas</option><option value="draft" ${w.status === 'draft' ? 'selected' : ''}>Como rascunho</option></select></div></div>
-      <label>Campos do tema (avançado)</label><textarea id="w-meta" style="font-family:monospace">${esc(w.metaMap)}</textarea></div>`,
+      <label class="inline"><input type="checkbox" id="w-auto" ${w.auto !== false ? 'checked' : ''}> Toda oferta publicada nos grupos também vai para a página /ofertas do site (cada oferta entra uma vez só)</label>
+      <p class="muted">Com o WordPress ligado, a página /vitrine do robô manda o visitante para /ofertas do site, e a vitrine já fica fora do Google. Os campos do tema (link, preço, preço antigo, parcelamento, cupom e "menor preço") já são preenchidos sozinhos.</p>
+      <label>Campos extras do tema (avançado, opcional)</label><textarea id="w-meta" style="font-family:monospace">${esc(w.metaMap)}</textarea></div>`,
     prefs: `<div class="card"><h2>Alertas no WhatsApp</h2><label>Seu número pessoal (com DDI e DDD)</label><input type="text" id="al-phone" value="${esc(al.phone)}" placeholder="5562999999999">
       <label class="inline"><input type="checkbox" id="al-ml" ${al.mlSession !== false ? 'checked' : ''}> Sessão do Mercado Livre expirou</label>
       <label class="inline"><input type="checkbox" id="al-q" ${al.queueFailures !== false ? 'checked' : ''}> Envio falhou 3 vezes</label>
@@ -712,7 +714,7 @@ async function saveConfigTab() {
   if (cfgTab === 'tema') v.colors = { primary: val('#v-c1'), secondary: val('#v-c2') };
   if (cfgTab === 'redes') { v.social = Object.fromEntries(['instagram', 'facebook', 'whatsapp', 'telegram', 'youtube', 'x', 'twitch'].map((k) => [k, val('#v-s-' + k)])); Object.assign(S.cfg.profile, { instagram: val('#p-insta'), site: val('#p-site') }); }
   if (cfgTab === 'encurtador') S.cfg.profile.shortBase = (val('#s-short') || '').replace(/\/$/, '');
-  if (cfgTab === 'wordpress') S.cfg.wordpress = { enabled: $('#w-on').checked, url: val('#w-url'), user: val('#w-user'), appPassword: val('#w-pass'), status: val('#w-status'), metaMap: $('#w-meta').value };
+  if (cfgTab === 'wordpress') S.cfg.wordpress = { enabled: $('#w-on').checked, url: val('#w-url'), user: val('#w-user'), appPassword: val('#w-pass'), status: val('#w-status'), metaMap: $('#w-meta').value, auto: $('#w-auto').checked };
   if (cfgTab === 'prefs') { S.cfg.alerts = { phone: val('#al-phone'), mlSession: $('#al-ml').checked, queueFailures: $('#al-q').checked }; Object.assign(S.cfg.sending, { minDelaySec: Number(val('#s-min')), maxDelaySec: Number(val('#s-max')) }); }
   await saveCfg();
 }

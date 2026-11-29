@@ -50,7 +50,16 @@ export async function publishToWordpress(offer, affiliateUrl, publicUrl) {
     preco_num: offer.price ?? '', preco_antigo_num: offer.old_price ?? '', link_afiliado: affiliateUrl, link: publicUrl,
     cupom: offer.coupon || '', loja: storeLabel(offer.store), parcelamento: offer.installments || '', frete_gratis: offer.free_shipping ? '1' : '',
   };
-  let meta = {};
+  // Campos do tema gamespromo (functions.php): o preço aparece como texto no card, então vai formatado
+  const brl = (n) => (n == null || n === '' ? '' : 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  let meta = {
+    gp_link: publicUrl,
+    gp_preco: brl(offer.price),
+    gp_preco_antigo: offer.old_price && offer.old_price > (offer.price || 0) ? brl(offer.old_price) : '',
+    gp_parcela: offer.installments || '',
+    gp_cupom: offer.coupon || '',
+    gp_menor_preco: offer.badge === 'imperdivel',
+  };
   try {
     const map = JSON.parse(a.w.metaMap || '{}');
     for (const [k, v] of Object.entries(map)) meta[k] = String(v).replace(/\{(\w+)\}/g, (m, n) => vars[n] ?? '');
@@ -62,6 +71,7 @@ export async function publishToWordpress(offer, affiliateUrl, publicUrl) {
     body: JSON.stringify({
       title: offer.title,
       status: a.w.status || 'publish',
+      excerpt: [storeLabel(offer.store), offer.free_shipping ? 'Frete grátis' : ''].filter(Boolean).join(' · '),
       content: `<p><a href="${publicUrl}" rel="nofollow sponsored noopener" target="_blank">Ver oferta na ${storeLabel(offer.store)}</a></p>`,
       featured_media: featured || undefined,
       loja: loja ? [loja] : undefined,
