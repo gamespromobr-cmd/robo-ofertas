@@ -16,7 +16,7 @@ for (const k of ['auto', 'closeTab', 'syncSession']) {
     if (k === 'syncSession' && e.target.checked) chrome.runtime.sendMessage({ type: 'sync' }, (r) => ($('#sync').textContent = r?.error ? r.error : `ML: ${r?.mercadolivre || '-'} · Amazon: ${r?.amazon || '-'}`));
   });
 }
-$('#run').onclick = () => { $('#run').textContent = 'Verificando…'; chrome.runtime.sendMessage({ type: 'run' }, () => { $('#run').textContent = 'Verificar agora'; load(); }); };
+$('#run').onclick = () => { $('#run').textContent = 'Resolvendo…'; chrome.runtime.sendMessage({ type: 'run' }, () => { $('#run').textContent = 'Resolver todos agora'; load(); }); };
 load();
 
 // ---------- Capturar oferta ----------

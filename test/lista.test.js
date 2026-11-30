@@ -276,3 +276,19 @@ test('status das conexões: marca o que caiu e o que não está configurado', as
     assert.equal(c.Shopee.ok, null);
   } finally { globalThis.fetch = orig; }
 });
+
+test('encurtador desconhecido (amzlink.to) é aberto e vira link da Amazon com a sua tag', async () => {
+  const { convertLink } = await import('../src/links.js');
+  const old = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('amzlink.to')) return new Response('', { status: 301, headers: { location: 'https://www.amazon.com.br/dp/B0CK2DP7FX?tag=outro-20' } });
+    return new Response('<html></html>', { status: 200 });
+  };
+  try {
+    const r = await convertLink('https://amzlink.to/az0ugyjE8ssxE', { amazon: { tag: 'gamespromob06-20' } });
+    assert.equal(r.store, 'amazon');
+    assert.match(r.url, /B0CK2DP7FX\?tag=gamespromob06-20/);
+    const r2 = await convertLink('https://xyz.example/abc', { amazon: { tag: 'gamespromob06-20' } });
+    assert.equal(r2.store, null);
+  } finally { globalThis.fetch = old; }
+});

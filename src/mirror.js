@@ -5,7 +5,9 @@ import { getConfig, addHistory, wasSeen, markSeen, saveOffer, expandTargets } fr
 import {
   extractUrls, hasBlockedWord, passesPriceFilter, handleMentions, applyReplacements, tidy, parsePrice,
 } from './text.js';
-import { convertLink, awinDomains, detectStore, isShortener } from './links.js';
+import { convertLink, awinDomains, detectStore, isShortener, amazonAsin } from './links.js';
+import { amazonImage } from './feed.js';
+import { renderArt } from './art.js';
 import { fetchProductInfo } from './search.js';
 import { publicLink } from './publish.js';
 
@@ -76,7 +78,7 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
         replacement = finalLink;
         converted++;
         productKeys.push(r.productKey);
-        links.push({ store: r.store, from: u.url, to: finalLink });
+        links.push({ store: r.store, from: u.url, to: finalLink, final: r.finalUrl });
       } else if (r.store && r.skipped) {
         return { ok: false, reason: `link de loja desligada (${r.store}) — não vou repassar link de outro afiliado` };
       } else {
@@ -90,7 +92,8 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
       // Se uma loja ligada falhar, não posta: senão sairia o link de outra pessoa
       const store = detectStore(u.url) || (isShortener(u.url) ? 'encurtador' : null);
       if (store) return { ok: false, reason: `falha ao converter ${u.url}: ${e.message}` };
-      replacement = m.sites === 'keep' ? u.raw : '';
+      // Link que não deu para abrir: some da mensagem (pode ser link de afiliado de outro grupo)
+      replacement = '';
     }
     out = out.slice(0, u.index) + replacement + out.slice(u.index + u.raw.length);
   }
@@ -102,7 +105,32 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   out = tidy(out);
   if (m.footer?.trim()) out += '\n\n' + m.footer.trim();
   log.links = links;
-  return { ok: true, text: out, productKeys, links, storeUrls: links.map((l) => l.from) };
+  return { ok: true, text: out, productKeys, links, storeUrls: links.map((l) => l.final || l.from), title: firstTitle(out), price: parsePrice(text) };
+}
+
+function firstTitle(t) {
+  const line = (t || '').split('\n').map((l) => l.replace(/[*_~]/g, '').trim()).find((l) => l.length > 12 && !/https?:|R\$/.test(l));
+  return line || 'Oferta';
+}
+
+// Foto da loja para a oferta espelhada (nunca a arte do grupo de origem)
+async function storePhoto(built) {
+  const first = built.links?.[0];
+  if (!first) return null;
+  const url = first.final || first.from;
+  let imgUrl = null;
+  const asin = first.store === 'amazon' && amazonAsin(url);
+  if (asin) imgUrl = amazonImage(asin);
+  else if (first.store === 'mercadolivre') {
+    try { imgUrl = await (await import('./photos.js')).mlPhoto(url); } catch { /* sem sessão do ML */ }
+  }
+  if (!imgUrl) {
+    try {
+      const info = await fetchProductInfo(url);
+      if (info?.image && /^https?:/.test(info.image) && !/logo|sprite|nav-|prime/i.test(info.image)) imgUrl = info.image;
+    } catch { /* loja não deixou ler */ }
+  }
+  return imgUrl;
 }
 
 function stripUrls(text) {
@@ -178,20 +206,33 @@ export class Mirrorer {
     }
 
     let media = null;
-    if (m.media !== 'text' && getMedia && mediaType) {
+    const imgCfg = cfg.images || {};
+    // Foto/arte do grupo de origem: por padrão NÃO repassa (tem a faixa, o QR e o link de grupo deles).
+    // Vídeo continua indo. Para repassar a foto deles: Templates → Foto do grupo → Usar.
+    const useGroupImage = imgCfg.groupPhoto === 'usar';
+    if (m.media !== 'text' && getMedia && mediaType && (mediaType === 'video' || useGroupImage)) {
       try {
         media = { type: mediaType, buffer: await getMedia() };
       } catch (e) {
         console.error('[mirror] falha ao baixar mídia:', e.message);
       }
     }
-    // Post sem foto: busca a foto na página da loja (a prévia de link do WhatsApp costuma vir sem imagem)
-    if (!media && m.media !== 'text' && m.storePhoto !== false && built.storeUrls?.length) {
+    // Sem a foto do grupo: foto da loja (Amazon pelo código do produto, ML pela sua sessão), no seu template
+    if (!media && m.media !== 'text' && m.storePhoto !== false && built.links?.length) {
       try {
-        const info = await fetchProductInfo(built.storeUrls[0]);
-        if (info?.image && /^https?:/.test(info.image) && !/logo|sprite|nav-|prime/i.test(info.image)) {
-          const r = await safeFetch(info.image, { signal: AbortSignal.timeout(15000) });
-          const buf = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+        const imgUrl = await storePhoto(built);
+        if (imgUrl) {
+          let buf = null;
+          if (imgCfg.mode === 'arte') {
+            try {
+              buf = await renderArt({ id: 'esp', title: built.title, price: built.price, store: built.links[0].store, image_url: imgUrl },
+                { template: imgCfg.template || 'cabecalho', format: 'whatsapp', watermark: !!imgCfg.watermark });
+            } catch (e) { console.error('[mirror] arte falhou:', e.message); }
+          }
+          if (!buf) {
+            const r = await safeFetch(imgUrl, { signal: AbortSignal.timeout(15000) });
+            buf = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+          }
           if (buf && buf.length > 3000) media = { type: 'image', buffer: buf };
         }
       } catch { /* sem foto da loja: vai só o texto */ }

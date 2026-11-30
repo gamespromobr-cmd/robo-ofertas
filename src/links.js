@@ -19,7 +19,11 @@ const SHORTENERS = [
   'meli.la', 'amzn.to', 'link.amazon', 'a.co', 'amzn.eu', 's.shopee.com.br', 'shope.ee', 'shp.ee', 's.click.aliexpress.com',
   'a.aliexpress.com', 'tidd.ly', 'awin1.com', 'www.awin1.com', 'bit.ly', 'tinyurl.com', 'cutt.ly', 'is.gd',
   'divulgador.magalu.com', 'maga.lu', 'onelink.me', 'linktr.ee', 'click.linksynergy.com',
+  'amzlink.to', 'amzn.divulgador.link', 'rebrand.ly', 'shorturl.at', 'encurtador.com.br', 'l.ead.me', 'tiny.cc', 's.id',
 ];
+
+// Links que nunca levam a uma loja: não precisa abrir
+const NOT_STORE = /(^|\.)(whatsapp\.com|wa\.me|t\.me|telegram\.me|instagram\.com|facebook\.com|fb\.com|youtube\.com|youtu\.be|tiktok\.com|twitter\.com|x\.com|threads\.net|google\.com)$/i;
 
 function host(url) {
   try {
@@ -464,7 +468,14 @@ export async function convertLink(rawUrl, credentials, { enabledStores, awinMap 
     finalUrl = await expandUrl(rawUrl);
   }
   const domains = awinMap || new Map();
-  const store = detectStore(finalUrl, new Set(domains.keys()));
+  let store = detectStore(finalUrl, new Set(domains.keys()));
+  // Link de um encurtador que a gente não conhece (amzlink.to, encurtador de outro grupo...): abre para ver
+  // se cai numa loja. Assim nunca passa adiante o link de afiliado de outra pessoa.
+  if (!store && finalUrl === rawUrl && !NOT_STORE.test(host(rawUrl))) {
+    const f = await expandUrl(rawUrl, { timeoutMs: 8000 });
+    const s2 = detectStore(f, new Set(domains.keys()));
+    if (s2) { store = s2; finalUrl = f; }
+  }
   if (!store) return { store: null, original: rawUrl, finalUrl };
   if (enabledStores && !enabledStores.includes(store)) return { store, original: rawUrl, finalUrl, skipped: true };
   const c = credentials[store] || {};
@@ -472,10 +483,15 @@ export async function convertLink(rawUrl, credentials, { enabledStores, awinMap 
   if (store === 'amazon') {
     result = convertAmazon(finalUrl, c);
     if (c.cookie) {
-      try {
-        result.url = await amazonShortUrl(result.url, c);
-      } catch (e) {
-        console.error('[amazon] link curto falhou, vai o link completo:', e.message);
+      // Tenta 2 vezes (várias ofertas juntas às vezes esbarram no limite da Amazon)
+      for (let t = 0; t < 2; t++) {
+        try {
+          result.url = await amazonShortUrl(result.url, c);
+          break;
+        } catch (e) {
+          if (t) console.error('[amazon] link curto falhou, vai o link completo:', e.message);
+          else await new Promise((r) => setTimeout(r, 1500));
+        }
       }
     }
   }

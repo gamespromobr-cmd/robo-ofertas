@@ -2,7 +2,8 @@
 // 1) UM CLIQUE: na lista da extensão (ou no botão "Abrir link do grupo" do painel, ou clicando no link no WhatsApp Web)
 //    você abre o link travado; quando a aba chega na página da loja, a extensão lê o endereço e a foto
 //    e manda para o robô na hora. A oferta já aparece pronta no Feed.
-// 2) AUTOMÁTICO (opcional): com o Chrome aberto, resolve sozinha a fila em janelas minimizadas.
+// 2) AUTOMÁTICO: DESLIGADO por padrão (versão 3.2). Só resolve quando você clica (no Feed, na lista ou em
+//    "Resolver todos agora"). Se quiser, dá para ligar de novo no popup.
 // 3) SESSÃO (opcional): mantém o cookie do Mercado Livre e da Amazon atualizado no seu robô.
 import { BASE, TOKEN } from './config.js';
 import { readOfferFromPage } from './capture.js';
@@ -13,9 +14,15 @@ let running = false;
 let pending = []; // [{ id, url, title, price, store }]
 const watched = new Map(); // tabId -> item (aba aberta por você num link travado)
 
-const settings = async () => ({ auto: true, syncSession: false, closeTab: true, ...(await chrome.storage.local.get(['auto', 'syncSession', 'closeTab'])) });
+const settings = async () => ({ auto: false, syncSession: false, closeTab: true, ...(await chrome.storage.local.get(['auto', 'syncSession', 'closeTab'])) });
 
-chrome.runtime.onInstalled.addListener(() => { chrome.alarms.create('robo', { periodInMinutes: 1 }); tick(); });
+// 3.2: quem vinha das versões antigas tinha o automático ligado. Desliga uma vez; você liga de novo se quiser.
+chrome.runtime.onInstalled.addListener(async () => {
+  const { v32 } = await chrome.storage.local.get('v32');
+  if (!v32) await chrome.storage.local.set({ auto: false, v32: true });
+  chrome.alarms.create('robo', { periodInMinutes: 1 });
+  tick();
+});
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create('robo', { periodInMinutes: 1 }));
 chrome.alarms.onAlarm.addListener((a) => a.name === 'robo' && tick());
 
@@ -44,13 +51,13 @@ async function refreshList() {
   return items;
 }
 
-async function tick() {
+async function tick(force = false) {
   if (running) return;
   running = true;
   try {
     const s = await settings();
     await refreshList();
-    if (s.auto) {
+    if (s.auto || force) {
       const { items = [] } = await api('pending');
       for (const it of items.slice(0, MAX_POR_RODADA)) await resolveMinimized(it);
       const { items: fotos = [] } = await api('photos');
@@ -75,7 +82,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       watched.set(tab.id, msg.item);
       reply({ ok: true });
     } else if (msg.type === 'settings') { await chrome.storage.local.set(msg.value); reply({ ok: true }); }
-    else if (msg.type === 'run') { await tick(); reply({ ok: true }); }
+    else if (msg.type === 'run') { await tick(true); reply({ ok: true }); }
     else if (msg.type === 'sync') { reply(await syncSessions().catch((e) => ({ error: e.message }))); }
     else if (msg.type === 'quick-resolve') reply(await quickResolve(msg.item).catch((e) => ({ error: e.message })));
     else if (msg.type === 'capture-tab') reply(await captureTab(msg.tabId).catch((e) => ({ error: e.message })));
