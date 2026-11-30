@@ -2,13 +2,41 @@
   "manifest_version": 3,
   "name": "Games Promo – Robô de Ofertas",
   "description": "Captura ofertas da página aberta (ou de um link colado) e resolve links travados, mandando tudo para o Feed do seu robô.",
-  "version": "3.0.0",
-  "permissions": ["alarms", "tabs", "scripting", "storage", "cookies", "activeTab"],
+  "version": "3.1.0",
+  "permissions": [
+    "alarms",
+    "tabs",
+    "scripting",
+    "storage",
+    "cookies",
+    "activeTab"
+  ],
   "host_permissions": [
     "__ROBO_ORIGIN__/*",
-    "https://*.amazon.com.br/*", "https://*.mercadolivre.com.br/*", "https://*.shopee.com.br/*",
-    "https://*.aliexpress.com/*", "https://*.magazineluiza.com.br/*", "https://*.kabum.com.br/*"
+    "https://*.amazon.com.br/*",
+    "https://*.mercadolivre.com.br/*",
+    "https://*.shopee.com.br/*",
+    "https://*.aliexpress.com/*",
+    "https://*.magazineluiza.com.br/*",
+    "https://*.kabum.com.br/*"
   ],
-  "background": { "service_worker": "background.js", "type": "module" },
-  "action": { "default_title": "Robô de Ofertas", "default_popup": "popup.html" }
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Robô de Ofertas",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "__ROBO_ORIGIN__/sistema/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
 }

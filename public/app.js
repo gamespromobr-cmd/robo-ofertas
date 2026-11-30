@@ -247,13 +247,34 @@ function offerCard(o, { selectable = true, isNew = false } = {}) {
 }
 async function useCoupon(id, code) { await guard(async () => { await api(`offer/${id}/coupon`, { code }); toast(`Cupom ${code} na oferta ✔`); loadFeedGrid(); }); }
 function editCoupon(id, cur) { const code = prompt('Cupom desta oferta (deixe vazio para tirar):', cur || ''); if (code === null) return; useCoupon(id, code.trim().toUpperCase()); }
+// Conversa com a extensão (se instalada) pela ponte que ela injeta no painel
+function extCall(type, item, timeout = 25000) {
+  return new Promise((resolve) => {
+    const reqId = Math.random().toString(36).slice(2);
+    const onMsg = (ev) => { if (ev.data?.source === 'robo-extensao' && ev.data.reqId === reqId) { window.removeEventListener('message', onMsg); clearTimeout(t); resolve(ev.data); } };
+    const t = setTimeout(() => { window.removeEventListener('message', onMsg); resolve(null); }, timeout);
+    window.addEventListener('message', onMsg);
+    window.postMessage({ source: 'robo-painel', reqId, type, item }, '*');
+  });
+}
 async function resolveNow(id, btn) {
   btn.disabled = true; btn.textContent = 'Resolvendo…';
   await guard(async () => {
+    // 1) Servidor (memória de links, outras fontes, redirecionamentos)
     const o = await api(`offer/${id}/resolve`, {});
-    if (o.status === 'ok' || o.status === 'sem_afiliacao') { toast('Link resolvido ✔'); return loadFeedGrid(); }
-    toast('O servidor não conseguiu abrir esse link (protegido contra robôs). Abrindo no seu navegador: com a extensão instalada, ele volta resolvido sozinho.', true);
-    openOriginal(id);
+    if (o.status === 'ok' || o.status === 'sem_afiliacao') { toast('Link resolvido ✔ pronto para publicar'); return loadFeedGrid(); }
+    // 2) Extensão: abre em segundo plano, pega o link da loja e fecha a aba na hora
+    const row = (S.feedRows || []).find((x) => x.id === id);
+    const url = JSON.parse(row?.original_url || '[]').find((u) => !/chat\.whatsapp|wa\.me|t\.me\/|instagram|godg\.me/i.test(u));
+    if (!url) return toast('Essa oferta veio sem link', true);
+    const ping = await extCall('ping', null, 600);
+    if (!ping) {
+      toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 3.1) para resolver sem abrir aba. Abrindo no navegador…', true);
+      return openOriginal(id);
+    }
+    const r = await extCall('resolve', { id, url });
+    if (r?.ok) { toast(r.status === 'ok' ? 'Link resolvido e convertido ✔ pronto para publicar' : 'Link resolvido (loja sem afiliação cadastrada)'); return loadFeedGrid(); }
+    toast('Não deu: ' + (r?.error || 'a extensão não respondeu'), true);
   });
   btn.disabled = false; btn.textContent = '🔓 Resolver';
 }
@@ -919,7 +940,7 @@ async function pFerramentas() {
      Ofertas travadas esperam por até <input type="number" min="1" max="72" value="${ext.hours}" style="width:64px;display:inline-block" onchange="S.cfg.extQueueHours=Number(this.value)||12;saveCfg('Salvo ✔')"> horas (depois disso a promoção provavelmente já acabou).</p>
     <p class="muted">Memória de links: ${ext.memory} link(s) travado(s) já resolvido(s); quando outro grupo repostar o mesmo link, a oferta fica pronta na hora, sem o seu PC.${ext.blocked.length ? ` Sites bloqueando o robô agora (o robô espera antes de tentar de novo): ${ext.blocked.map((b) => esc(b.host)).join(', ')}.` : ''}</p>
     <ol class="muted" style="padding-left:18px"><li>Baixe o arquivo abaixo e descompacte (vira a pasta <b>robo-ofertas-extensao</b>).</li><li>No Chrome, abra <b>chrome://extensions</b> e ligue o <b>Modo do desenvolvedor</b> (canto de cima, à direita).</li><li>Clique em <b>Carregar sem compactação</b> e escolha a pasta.</li><li>Pronto: o ícone mostra quantas ofertas estão na fila; clique nele para rodar na hora.</li></ol>
-    <div class="btns"><a class="btn" href="api/ext-download">Baixar extensão 3.0 (já configurada)</a></div>
+    <div class="btns"><a class="btn" href="api/ext-download">Baixar extensão 3.1 (já configurada)</a></div>
     <p class="muted">Já tinha uma versão anterior? Baixe de novo, substitua a pasta e clique em ↻ (recarregar) em chrome://extensions.</p>
     <p class="muted">O arquivo traz a chave da extensão para falar com o seu robô: não compartilhe.</p></div>
    <div class="card"><h2>Fotos do Mercado Livre pelo servidor ${!ext.mlSession ? '<span class="tag warn">sem sessão</span>' : ext.mlPhoto.lastOk && ext.mlPhoto.lastOk >= ext.mlPhoto.lastFail ? '<span class="tag ok">funcionando</span>' : ext.mlPhoto.lastFail ? '<span class="tag bad">parou</span>' : '<span class="tag info">aguardando</span>'}</h2>

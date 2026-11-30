@@ -246,6 +246,8 @@ export function createServer({ wa }) {
     if (!req.body.url) return res.json({ ok: false });
     try {
       const o = await setOfferLink(id, req.body.url, req.body.image, 'link aberto pela extensão do Chrome');
+      // Já converte para o seu link de afiliado: a oferta fica pronta para publicar
+      if (o.status === 'ok') { try { await ensureAffiliate(o); } catch (e) { return res.json({ ok: true, status: o.status, warning: e.message }); } }
       res.json({ ok: true, status: o.status });
     } catch (e) {
       res.json({ ok: false, error: e.message });
@@ -354,11 +356,12 @@ export function createServer({ wa }) {
     const origin = `${proto}://${req.get('host')}`;
     const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'extension');
     const files = {
-      'robo-ofertas-extensao/manifest.json': fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8').replace('__ROBO_ORIGIN__', origin),
+      'robo-ofertas-extensao/manifest.json': fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8').replaceAll('__ROBO_ORIGIN__', origin),
       'robo-ofertas-extensao/background.js': fs.readFileSync(path.join(dir, 'background.js')),
       'robo-ofertas-extensao/popup.html': fs.readFileSync(path.join(dir, 'popup.html')),
       'robo-ofertas-extensao/popup.js': fs.readFileSync(path.join(dir, 'popup.js')),
       'robo-ofertas-extensao/capture.js': fs.readFileSync(path.join(dir, 'capture.js')),
+      'robo-ofertas-extensao/bridge.js': fs.readFileSync(path.join(dir, 'bridge.js')),
       'robo-ofertas-extensao/config.js': `// Endereço do seu robô e a chave da extensão (trate como senha)\nexport const BASE = ${JSON.stringify(origin + BASE)};\nexport const TOKEN = ${JSON.stringify(token)};\n`,
     };
     res.set('content-disposition', 'attachment; filename="robo-ofertas-extensao.zip"').type('application/zip').send(makeZip(files));

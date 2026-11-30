@@ -77,6 +77,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     } else if (msg.type === 'settings') { await chrome.storage.local.set(msg.value); reply({ ok: true }); }
     else if (msg.type === 'run') { await tick(); reply({ ok: true }); }
     else if (msg.type === 'sync') { reply(await syncSessions().catch((e) => ({ error: e.message }))); }
+    else if (msg.type === 'quick-resolve') reply(await quickResolve(msg.item).catch((e) => ({ error: e.message })));
     else if (msg.type === 'capture-tab') reply(await captureTab(msg.tabId).catch((e) => ({ error: e.message })));
     else if (msg.type === 'capture-url') reply(await captureUrl(msg.url).catch((e) => ({ error: e.message })));
     else if (msg.type === 'send') reply(await api('capture', msg.offer).catch((e) => ({ error: e.message })));
@@ -220,4 +221,28 @@ async function captureUrl(url) {
   } finally {
     chrome.tabs.remove(tab.id).catch(() => {});
   }
+}
+
+// ---------- Resolver rápido (botão do Feed): aba em segundo plano, fecha assim que o endereço da loja aparece ----------
+async function quickResolve(item) {
+  const tab = await chrome.tabs.create({ url: item.url, active: false });
+  let finalUrl = null;
+  try {
+    finalUrl = await new Promise((resolve) => {
+      const timer = setTimeout(() => { chrome.tabs.onUpdated.removeListener(onUpd); resolve(null); }, 20000);
+      const onUpd = (id, info, t) => {
+        if (id !== tab.id) return;
+        const u = info.url || t.url || '';
+        try {
+          if (STORE_HOST.test(new URL(u).hostname)) { clearTimeout(timer); chrome.tabs.onUpdated.removeListener(onUpd); resolve(u); }
+        } catch { /* ainda carregando */ }
+      };
+      chrome.tabs.onUpdated.addListener(onUpd);
+    });
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {}); // fecha na hora (a foto o robô pega sozinho)
+  }
+  if (!finalUrl) return { error: 'o link não chegou numa loja em 20 s' };
+  const r = await api('resolved', { id: item.id, url: finalUrl, image: '' });
+  return r.ok ? { ok: true, status: r.status } : { error: r.error || 'o robô não aceitou o link' };
 }
