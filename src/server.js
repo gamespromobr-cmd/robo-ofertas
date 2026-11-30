@@ -19,6 +19,7 @@ import { decideCuration } from './automations.js';
 import { renderCoupon } from './publish.js';
 import { vitrineRouter } from './vitrine.js';
 import { makeZip } from './zip.js';
+import { syncMlHub } from './mlhub.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -92,11 +93,7 @@ export function createServer({ wa }) {
     db.prepare('UPDATE short_links SET clicks = clicks + 1 WHERE code = ?').run(l.code);
     db.prepare('INSERT INTO clicks (code, at) VALUES (?, ?)').run(l.code, Date.now());
     res.set('cache-control', 'no-store');
-    // Amazon não aceita redirecionamento automático: mostra página com botão
-    if (l.store === 'amazon') {
-      const o = l.offer_id ? db.prepare('SELECT * FROM offers WHERE id = ?').get(l.offer_id) : null;
-      return res.type('html').send(offerPage({ title: l.title, url: l.url, store: l.store, offer: o, base: BASE }));
-    }
+    // Links antigos da Amazon que passavam pela página com botão: agora vão direto
     res.redirect(302, l.url);
   });
 
@@ -275,6 +272,8 @@ export function createServer({ wa }) {
     };
     res.set('content-disposition', 'attachment; filename="robo-ofertas-extensao.zip"').type('application/zip').send(makeZip(files));
   });
+
+  r.post('/api/mlhub/sync', h(async () => ({ added: await syncMlHub({ pages: Number(getConfig().mlHub?.pages || 3) }) })));
 
   // Publicar
   r.post('/api/publish', h(async (req) => {

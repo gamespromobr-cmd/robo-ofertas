@@ -196,8 +196,9 @@ function feedFilters() {
   <div class="legend">${Object.entries(BADGE).map(([k, [t, d]]) => `<span><span class="bdg b-${k}">${t}</span> ${d}</span>`).join('')}
    <span style="margin-left:auto" class="muted" id="f-count">Atualizando em ${FEED_EVERY}s</span><button class="btn ghost sm" onclick="loadFeedGrid()">Atualizar</button></div>`;
 }
+async function mlHubSync(b) { b.disabled = true; await guard(async () => { const r = await api('mlhub/sync', {}); toast(`${r.added} oferta(s) nova(s) do ML`); loadFeedGrid(); }); b.disabled = false; }
 function applyFeed(quiet) {
-  feedQuery = { q: $('#f-q').value, store: mselVals('f-store').join(','), category: mselVals('f-cat').join(','), hours: $('#f-hours').value, status: $('#f-status').value, sort: $('#f-sort').value, badge: $('#f-badge').value };
+  feedQuery = { origin: feedQuery.origin || '', q: $('#f-q').value, store: mselVals('f-store').join(','), category: mselVals('f-cat').join(','), hours: $('#f-hours').value, status: $('#f-status').value, sort: $('#f-sort').value, badge: $('#f-badge').value };
   try { localStorage.setItem('feedQuery', JSON.stringify(feedQuery)); } catch {}
   if (quiet) return loadFeedGrid();
   feedSel.clear(); render();
@@ -268,7 +269,11 @@ async function pFeed() {
     if (feedCountdown <= 0) loadFeedGrid();
   }, 1000);
   setTimeout(loadFeedGrid, 0);
-  return `<div class="tabs"><button class="on">Geral</button><button onclick="location.hash='shopee'">Shopee (garimpo)</button></div>
+  const mlTab = feedQuery.origin === 'ml_hub';
+  return `<div class="tabs"><button class="${mlTab ? '' : 'on'}" onclick="feedQuery.origin='';render()">Geral</button><button class="${mlTab ? 'on' : ''}" onclick="feedQuery.origin='ml_hub';render()">ML · Produtos selecionados</button><button onclick="location.hash='shopee'">Shopee (garimpo)</button></div>
+   ${mlTab ? `<div class="card" style="padding:12px 16px"><b>Produtos selecionados para você</b> <span class="muted">(a mesma lista do seu painel de afiliados do ML, com foto e preço). O robô busca sozinho a cada ${S.cfg.mlHub?.intervalMin || 30} min usando o cookie do ML.</span>
+     <label class="inline" style="margin-left:10px"><input type="checkbox" ${S.cfg.mlHub?.enabled !== false ? 'checked' : ''} onchange="S.cfg.mlHub={...(S.cfg.mlHub||{}),enabled:this.checked};saveCfg('Salvo ✔')"> ligado</label>
+     <button class="btn sm" onclick="mlHubSync(this)">Buscar agora</button></div>` : ''}
    ${feedFilters()}<div id="feed-grid"><p class="muted">Carregando…</p></div>
    <div class="bulk" id="bulk" style="display:none"><span><b>0</b> selecionadas</span><button class="btn" onclick="openPublish([...feedSel])">Publicar selecionadas</button><button class="btn ghost" onclick="feedSel.clear();render()">Limpar</button></div>`;
 }
@@ -646,7 +651,7 @@ function pLojas() {
   const modes = S.cfg.linkModes || {};
   return Object.entries(CRED).map(([k, c]) => `<div class="card"><h2>${c.title} ${S.state.configured.includes(k) ? '<span class="tag ok">configurada</span>' : '<span class="tag warn">não configurada</span>'}</h2>
     <p class="muted">${c.help}</p>${c.fields.map(([f, l, t]) => `<label>${l}</label>${String(t).startsWith('select:') ? `<select data-k="${k}" data-f="${f}">${t.slice(7).split('|').map((o) => o.split('=')).map(([v, n]) => `<option value="${v}" ${(S.cfg.credentials[k][f] || (k === 'mercadolivre' ? (S.cfg.credentials[k].cookie && !S.cfg.credentials[k].sampleLink ? 'oficial' : 'longo') : '')) === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : t === 'textarea' ? `<textarea data-k="${k}" data-f="${f}">${esc(S.cfg.credentials[k][f])}</textarea>` : `<input type="${t || 'text'}" data-k="${k}" data-f="${f}" value="${esc(S.cfg.credentials[k][f])}" autocomplete="off">`}`).join('')}
-    <label>Link no grupo</label><select data-mode="${k}"><option value="curto" ${(modes[k] || (k === 'amazon' ? 'direto' : 'curto')) === 'curto' ? 'selected' : ''}>Curto, com o meu domínio${k === 'amazon' ? ' (abre página com botão)' : ''}</option><option value="direto" ${(modes[k] || (k === 'amazon' ? 'direto' : 'curto')) === 'direto' ? 'selected' : ''}>Direto da loja</option></select>
+    ${k === 'amazon' ? '<p class="muted"><b>Link no grupo:</b> sempre direto para a Amazon (link.amazon com o cookie, ou o link da Amazon com a sua tag), sem página no meio.</p>' : ''}<label ${k === 'amazon' ? 'style="display:none"' : ''}>Link no grupo</label><select data-mode="${k}" ${k === 'amazon' ? 'style="display:none"' : ''}><option value="curto" ${(modes[k] || (k === 'amazon' ? 'direto' : 'curto')) === 'curto' ? 'selected' : ''}>Curto, com o meu domínio${k === 'amazon' ? ' (abre página com botão)' : ''}</option><option value="direto" ${(modes[k] || (k === 'amazon' ? 'direto' : 'curto')) === 'direto' ? 'selected' : ''}>Direto da loja</option></select>
     <div class="btns"><button class="btn" onclick="saveCreds()">Salvar</button></div></div>`).join('');
 }
 async function saveCreds() {

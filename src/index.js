@@ -6,6 +6,7 @@ import { getConfig, saveConfig } from './store.js';
 import { ingestMessage, recategorizeOld, backfillAmazonPhotos, crossMatchAll, resetGroupPhotos } from './feed.js';
 import { QueueWorker } from './publish.js';
 import { AutomationRunner } from './automations.js';
+import { MlHubRunner } from './mlhub.js';
 import { cleanup } from './db.js';
 import { setAlertSender } from './alerts.js';
 
@@ -47,6 +48,7 @@ app.listen(PORT, HOST, () => console.log(`[painel] ouvindo em http://${HOST}:${P
 wa.start().catch((e) => console.error('[wa] falha ao iniciar:', e));
 new QueueWorker({ wa }).start();
 new AutomationRunner().start();
+new MlHubRunner().start();
 setInterval(cleanup, 6 * 3600000).unref();
 
 process.on('unhandledRejection', (e) => console.error('[erro]', e));

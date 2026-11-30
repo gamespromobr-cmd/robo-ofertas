@@ -54,7 +54,8 @@ export function publicLink(affiliateUrl, offer) {
   const cfg = getConfig();
   // Sem endereço configurado, usa o /r do próprio site (já ligado no nginx)
   const base = (cfg.profile.shortBase || (cfg.wordpress?.url ? cfg.wordpress.url.replace(/\/$/, '') + '/r' : '')).replace(/\/$/, '');
-  const mode = (cfg.linkModes || {})[offer.store] || (offer.store === 'amazon' ? 'direto' : 'curto');
+  if (offer.store === 'amazon') return affiliateUrl; // Amazon: sempre direto para a Amazon, sem passar por nada
+  const mode = (cfg.linkModes || {})[offer.store] || 'curto';
   if (!base || mode === 'direto') return affiliateUrl;
   const code = makeShortLink(affiliateUrl, { store: offer.store, offerId: offer.id, title: offer.title });
   return `${base}/${code}`;

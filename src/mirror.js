@@ -67,7 +67,7 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
       if (r.store && !r.skipped && r.url) {
         // Link já curto da loja (meli.la, link.amazon...) vai como está; link longo sai curto pelo seu domínio
         let finalLink = isShortener(r.url) ? r.url : publicLink(r.url, { store: r.store, id: null, title: null });
-        if ((m.offerPage || []).includes(r.store) && cfg.profile.offerPageBase) {
+        if (r.store !== 'amazon' && (m.offerPage || []).includes(r.store) && cfg.profile.offerPageBase) {
           const id = crypto.randomBytes(5).toString('base64url');
           saveOffer(id, { url: r.url, store: r.store, text: stripUrls(text), price: parsePrice(text) });
           finalLink = `${cfg.profile.offerPageBase.replace(/\/$/, '')}/o/${id}`;

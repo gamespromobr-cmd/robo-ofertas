@@ -119,3 +119,23 @@ test('oferta com link protegido ganha o link da loja da mesma oferta postada em 
   assert.equal(p.product_url, 'https://www.amazon.com.br/dp/B0TESTE123');
   assert.equal(db.prepare('SELECT status FROM offers WHERE id = ?').get(diffPrice).status, 'sem_link');
 });
+
+test('ML Produtos selecionados: lê o card do painel de afiliados', async () => {
+  const { parseHubCard } = await import('../src/mlhub.js');
+  const it = parseHubCard({
+    metadata: { product_id: 'MLB66271625', url: 'www.mercadolivre.com.br/philco-air-fryer/p/MLB66271625' },
+    pictures: { pictures: [{ id: '123456-MLA80000000000_112024' }] },
+    components: [
+      { type: 'title', title: { text: 'Philco Air Fryer 15L' } },
+      { type: 'price', price: { previous_price: { value: 827.14 }, current_price: { value: 441.91 }, discount_label: { text: '46% OFF no Pix' },
+        installments: { text: '{o} {price_total} {en} 15x {price} sem juros', values: [{ key: 'o', label: { text: 'ou' } }, { key: 'price_total', price: { value: 519.89 } }, { key: 'en', label: { text: 'em' } }, { key: 'price', price: { value: 34.66 } }] } } },
+    ],
+  });
+  assert.equal(it.title, 'Philco Air Fryer 15L');
+  assert.equal(it.price, 441.91);
+  assert.equal(it.oldPrice, 827.14);
+  assert.equal(it.discount, 46);
+  assert.equal(it.productUrl, 'https://www.mercadolivre.com.br/philco-air-fryer/p/MLB66271625');
+  assert.equal(it.image, 'https://http2.mlstatic.com/D_NQ_NP_2X_123456-MLA80000000000_112024-O.webp');
+  assert.match(it.installments, /15x R\$ 34,66 sem juros/);
+});
