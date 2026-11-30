@@ -243,3 +243,16 @@ test('ofertas do dia no site: só ofertas completas, uma por loja por rodada, re
     assert.ok(db.prepare('SELECT wp_posted_at FROM offers WHERE id = ?').get(comFoto).wp_posted_at);
   } finally { globalThis.fetch = orig; }
 });
+
+test('ML: link do grupo sai curto mesmo vindo da vitrine com rastreios (sem sessão)', async () => {
+  const { convertMercadoLivre } = await import('../src/links.js');
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (u) => {
+    if (String(u).includes('meli.la/EX2')) return new Response('', { status: 301, headers: { location: 'https://www.mercadolivre.com.br/social/odudao?matt_word=odudao&matt_tool=50236183&forceInApp=true' } });
+    throw new Error('inesperado ' + u);
+  };
+  try {
+    const r = await convertMercadoLivre('https://www.mercadolivre.com.br/jogo-silent-hill-townfall-day-one-edition-ps5-midia-fisica/p/MLB2113853550?matt_word=odudao&matt_tool=50236183#polycard_client=recommendations_home_affiliate-profile&wid=MLB7701382294&sid=recommendations', { sampleLink: 'https://meli.la/EX2' });
+    assert.equal(r.url, 'https://www.mercadolivre.com.br/p/MLB2113853550?matt_word=odudao&matt_tool=50236183');
+  } finally { globalThis.fetch = orig; }
+});

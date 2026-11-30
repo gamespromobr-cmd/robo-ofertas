@@ -60,8 +60,9 @@ function wrap(ctx, text, maxW, maxLines) {
   return lines;
 }
 
-function drawContain(ctx, img, x, y, w, h) {
-  const r = Math.min(w / img.width, h / img.height);
+function drawContain(ctx, img, x, y, w, h, maxScale = Infinity) {
+  // maxScale: não estica foto pequena demais (fica pixelada); ela fica menor e centralizada
+  const r = Math.min(w / img.width, h / img.height, maxScale);
   const dw = img.width * r;
   const dh = img.height * r;
   ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
@@ -234,53 +235,133 @@ export async function artFileFor(offer, opts = {}) {
 // Tamanho recomendado da faixa: 1080 x 270 px (4:1), PNG. Sem faixa enviada, usa a faixa padrão da marca.
 export const HEADER_SIZE = { w: 1080, h: 270 };
 
-export async function defaultHeader() {
+export const HEADER_PRESETS = {
+  padrao: { name: 'Padrão (Noite Ciano)', title: 'OFERTAS' },
+  natal: { name: 'Natal', title: 'OFERTAS DE NATAL' },
+  blackfriday: { name: 'Black Friday', title: 'BLACK FRIDAY' },
+};
+
+// Endereço que vai no QR code e no texto da faixa: link inteligente dos grupos, se ligado; senão o site
+function headerLink(cfg) {
+  const site = String(cfg.wordpress?.url || cfg.profile?.site || 'https://www.gamespromo.com.br').replace(/\/$/, '');
+  return cfg.smartLink?.enabled ? `${/^https?:/.test(site) ? site : 'https://' + site}/r/grupos` : (/^https?:/.test(site) ? site : 'https://' + site);
+}
+
+export async function defaultHeader(preset = 'padrao') {
   const cfg = getConfig();
   const { LOGO } = await logos();
   const W = HEADER_SIZE.w;
   const H = HEADER_SIZE.h;
   const c = createCanvas(W, H);
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#0B1220';
+  const theme = {
+    padrao: { bg: ['#0B1220', '#13203A'], stripe: '#22D3EE', title: '#22D3EE', title2: null },
+    natal: { bg: ['#7A0B1E', '#B3122E'], stripe: '#1F8A4C', title: '#FFFFFF', title2: '#FFD166' },
+    blackfriday: { bg: ['#050505', '#1A1A1A'], stripe: '#FFB703', title: '#FFB703', title2: '#FFFFFF' },
+  }[preset] || {};
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, theme.bg[0]);
+  g.addColorStop(1, theme.bg[1]);
+  ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#22D3EE';
+  if (preset === 'natal') {
+    // Neve e luzinhas
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    ctx.fillStyle = 'rgba(255,255,255,.85)';
+    for (let i = 0; i < 70; i++) {
+      const x = rnd() * W;
+      const y = rnd() * (H - 20);
+      const r = 1.5 + rnd() * 3.5;
+      if (x > 360 && x < 730) continue; // não suja o título
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    const colors = ['#FFD166', '#1F8A4C', '#FFFFFF', '#22D3EE'];
+    for (let x = 18, i = 0; x < W; x += 36, i++) {
+      ctx.fillStyle = colors[i % colors.length];
+      ctx.beginPath(); ctx.arc(x, 12 + (i % 2) * 6, 6, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  if (preset === 'blackfriday') {
+    ctx.fillStyle = 'rgba(255,183,3,.08)';
+    ctx.font = '160px "Poppins ExtraBold"';
+    ctx.fillText('%', W * 0.52, H - 40);
+  }
+  ctx.fillStyle = theme.stripe;
   ctx.fillRect(0, H - 14, W, 14);
-  const lw = 330;
+  // Logo (esquerda)
+  const lw = 300;
   const lh = (LOGO.height / LOGO.width) * lw;
-  ctx.drawImage(LOGO, 50, (H - 14 - lh) / 2, lw, lh);
-  // Selo "OFERTAS" e o endereço dos grupos/site à direita
-  ctx.font = '52px "Poppins ExtraBold"';
-  const head = 'OFERTAS';
-  const hw = ctx.measureText(head).width + 64;
-  const hx = W - 50 - hw;
-  roundRect(ctx, hx, 52, hw, 88, 44);
-  ctx.fillStyle = '#22D3EE';
-  ctx.fill();
-  ctx.fillStyle = '#0B1220';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(head, hx + 32, 98);
-  const site = String(cfg.profile?.site || 'gamespromo.com.br').replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
-  const ig = cfg.profile?.instagram ? '@' + String(cfg.profile.instagram).replace(/^@/, '') : '';
-  ctx.font = '30px "Poppins SemiBold"';
+  ctx.drawImage(LOGO, 44, (H - 14 - lh) / 2, lw, lh);
+  // QR code + endereço (direita, cartão branco)
+  const link = headerLink(cfg);
+  const boxW = 300;
+  const boxX = W - 40 - boxW;
+  roundRect(ctx, boxX, 34, boxW, H - 82, 22);
   ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'right';
-  ctx.fillText([site, ig].filter(Boolean).join('  ·  '), W - 50, 192);
+  ctx.fill();
+  try {
+    const QR = (await import('qrcode')).default;
+    const qr = await loadImage(await QR.toBuffer(link, { margin: 0, width: 150, errorCorrectionLevel: 'M' }));
+    ctx.drawImage(qr, boxX + 18, 52, 150, 150);
+  } catch { /* sem QR */ }
+  ctx.fillStyle = '#0B1220';
+  ctx.font = '22px "Poppins Bold"';
+  ctx.textBaseline = 'middle';
+  const short = link.replace(/^https?:\/\/(www\.)?/, '');
+  const [host, ...rest] = short.split('/');
+  ctx.fillText('Entre no', boxX + 182, 82);
+  ctx.fillText('grupo', boxX + 182, 110);
+  ctx.fillStyle = '#0E7490';
+  const room = boxW - 182 - 12;
+  let fs2 = 18;
+  for (; fs2 > 11; fs2--) {
+    ctx.font = `${fs2}px "Poppins SemiBold"`;
+    if (ctx.measureText(host).width <= room) break;
+  }
+  ctx.fillText(host, boxX + 182, 150);
+  if (rest.length) ctx.fillText('/' + rest.join('/'), boxX + 182, 174);
+  // Título (centro)
+  const title = HEADER_PRESETS[preset]?.title || 'OFERTAS';
+  const cx = 44 + lw + 26;
+  const maxW = boxX - cx - 24;
+  let size = 64;
+  ctx.font = `${size}px "Poppins ExtraBold"`;
+  const words = title.split(' ');
+  const lines = words.length > 1 && ctx.measureText(title).width > maxW ? [words.slice(0, -1).join(' '), words.at(-1)] : [title];
+  for (;;) {
+    ctx.font = `${size}px "Poppins ExtraBold"`;
+    if (lines.every((l) => ctx.measureText(l).width <= maxW) || size <= 34) break;
+    size -= 2;
+  }
+  const lineH = size * 1.05;
+  let y = (H - 14) / 2 - ((lines.length - 1) * lineH) / 2;
+  ctx.textAlign = 'center';
+  lines.forEach((l, i) => {
+    ctx.fillStyle = i === 1 && theme.title2 ? theme.title2 : theme.title;
+    ctx.fillText(l, cx + maxW / 2, y);
+    y += lineH;
+  });
   ctx.textAlign = 'left';
   return c;
 }
 
 let headerCache = { key: null, img: null };
-export async function headerImage() {
+export function headerChoice() {
+  const im = getConfig().images || {};
+  return im.headerPreset || (im.header ? 'custom' : 'padrao');
+}
+export async function headerImage(preset = headerChoice()) {
   const file = getConfig().images?.header;
-  const key = file || '__padrao__';
+  const key = `${preset}|${file || ''}|${getConfig().smartLink?.enabled ? 1 : 0}`;
   if (headerCache.key === key && headerCache.img) return headerCache.img;
   let img = null;
-  if (file) {
+  if (preset === 'custom' && file) {
     try {
       img = await loadImage(fs.readFileSync(path.join(IMAGES_DIR, path.basename(file))));
     } catch { img = null; }
   }
-  if (!img) img = await defaultHeader();
+  if (!img) img = await defaultHeader(HEADER_PRESETS[preset] ? preset : 'padrao');
   headerCache = { key, img };
   return img;
 }
@@ -300,7 +381,7 @@ async function renderHeaderPhoto(offer, { format = 'whatsapp' } = {}) {
   ctx.drawImage(header, 0, 0, W, hh);
   const img = await productImage(offer);
   const photoBottom = ig ? 1340 : H - 50;
-  if (img) drawContain(ctx, img, 90, hh + 50, W - 180, photoBottom - hh - 50);
+  if (img) drawContain(ctx, img, 110, hh + 60, W - 220, photoBottom - hh - 90, 2);
   if (ig) {
     let y = 1390;
     ctx.fillStyle = '#0B1220';
@@ -355,7 +436,7 @@ export async function renderCollage(offers, { format = 'whatsapp' } = {}) {
     // Última linha incompleta fica centralizada
     const inRow = r === rows - 1 ? n - r * cols : cols;
     const offset = ((cols - inRow) * cw) / 2;
-    drawContain(ctx, im, 30 + offset + col * cw + 20, top + r * ch + 15, cw - 40, ch - 30);
+    drawContain(ctx, im, 30 + offset + col * cw + 20, top + r * ch + 15, cw - 40, ch - 30, 2);
   });
   return c.toBuffer('image/png');
 }

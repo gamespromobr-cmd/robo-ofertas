@@ -290,9 +290,17 @@ export function mlItemId(url) {
 
 export function cleanMlUrl(finalUrl) {
   const u = new URL(finalUrl);
-  const keep = new URL(`${u.origin}${u.pathname}`.replace(/\/$/, ''));
-  if (u.hash && /^#.*wid=/.test(u.hash)) keep.hash = u.hash;
-  return keep.toString();
+  return `${u.origin}${u.pathname}`.replace(/\/$/, '');
+}
+
+// Endereço mais curto possível do produto no ML (sem o nome do produto no caminho, sem rastreios)
+export function mlCompactUrl(url) {
+  const u = new URL(url);
+  const cat = u.pathname.match(/\/p\/(MLB\d+)/i);
+  if (cat) return `https://www.mercadolivre.com.br/p/${cat[1].toUpperCase()}`;
+  const item = u.pathname.match(/(MLB)-?(\d{6,})/i);
+  if (item) return `https://produto.mercadolivre.com.br/MLB-${item[2]}-_JM`;
+  return cleanMlUrl(url);
 }
 
 export function isMlSocial(url) {
@@ -375,13 +383,14 @@ export async function mlLongParams(cred) {
 }
 export async function mlLongLink(productUrl, cred) {
   const params = await mlLongParams(cred);
-  const u = new URL(cleanMlUrl(productUrl));
-  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  const u = new URL(mlCompactUrl(productUrl));
+  for (const k of ['matt_word', 'matt_tool']) if (params[k]) u.searchParams.set(k, params[k]);
   return u.toString();
 }
 
 export async function convertMercadoLivre(finalUrl, cred) {
-  const mode = cred.mode || (cred.cookie ? 'oficial' : 'longo');
+  // Com a sessão do ML: sempre tenta o meli.la oficial (curto). Sem sessão, ou se ela cair: link compacto com a etiqueta.
+  const mode = cred.cookie && cred.mode !== 'somente_longo' ? 'oficial' : 'longo';
   if (mode === 'longo') {
     let url = finalUrl;
     if (isMlSocial(url)) url = await resolveMlSocial(url);
@@ -392,7 +401,7 @@ export async function convertMercadoLivre(finalUrl, cred) {
     return await convertMercadoLivreOficial(finalUrl, cred);
   } catch (e) {
     // Sessão expirou: se tiver o link de exemplo, segue com o link longo (não vence) em vez de parar
-    if (/sess[aã]o do Mercado Livre/.test(e.message) && cred.sampleLink) {
+    if (cred.sampleLink) {
       const url = cleanMlUrl(isMlSocial(finalUrl) ? await resolveMlSocial(finalUrl) : finalUrl);
       const r = { url: await mlLongLink(url, cred), productKey: `ml:${mlItemId(url) || url}`, productUrl: url, warning: e.message };
       return r;

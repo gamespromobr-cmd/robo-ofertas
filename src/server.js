@@ -9,12 +9,12 @@ import { buildOffer, DEFAULT_MIRROR } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener, blockedHosts } from './links.js';
 import { db, IMAGES_DIR, logEvent } from './db.js';
 import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto, crossMatch, rememberLink } from './feed.js';
-import { publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy } from './publish.js';
+import { ensureAffiliate, publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy } from './publish.js';
 import { listAutomations, saveAutomation, previewAutomation, DEFAULT_AUTOMATION } from './automations.js';
 import { fetchProductInfo, searchShopee } from './search.js';
 import { CATEGORY_NAMES } from './parse.js';
 import { DATA_DIR } from './store.js';
-import { renderArt, ART_TEMPLATES, renderCollage, headerImage, clearHeaderCache, HEADER_SIZE } from './art.js';
+import { renderArt, ART_TEMPLATES, renderCollage, headerImage, clearHeaderCache, HEADER_SIZE, HEADER_PRESETS, headerChoice } from './art.js';
 import { decideCuration } from './automations.js';
 import { renderCoupon } from './publish.js';
 import { vitrineRouter } from './vitrine.js';
@@ -181,6 +181,39 @@ export function createServer({ wa }) {
     logEvent('extensao', `sessão de ${store} atualizada pela extensão`);
     res.json({ ok: true });
   });
+  // Oferta capturada pela extensão (página aberta ou link colado) → Feed, com o seu link de afiliado
+  r.post('/ext/capture', async (req, res) => {
+    try {
+      const b = req.body || {};
+      let url = String(b.url || '').trim();
+      if (!/^https?:\/\//.test(url)) throw new Error('endereço inválido');
+      const cfg = getConfig();
+      const awinMap = await awinDomains(cfg.credentials.awin);
+      let store = detectStore(url, new Set(awinMap.keys()));
+      if (!store || isShortener(url)) { url = await expandUrl(url); store = detectStore(url, new Set(awinMap.keys())); }
+      if (!store) throw new Error('essa página não é de uma loja suportada');
+      const title = String(b.title || '').trim().slice(0, 300);
+      if (!title) throw new Error('sem título');
+      const price = Number(b.price) || null;
+      const img = String(b.image || '').trim();
+      const configured = configuredStores(cfg.credentials).includes(store);
+      const id = addOffer({
+        source: 'extensao', sourceName: 'Extensão (capturada)', title, store, price, oldPrice: Number(b.oldPrice) || null,
+        coupon: String(b.coupon || '').trim() || null, image: /^https:\/\/[^\s"'<>]+$/.test(img) ? img.slice(0, 600) : null,
+        productUrl: url, status: configured ? 'ok' : 'sem_afiliacao',
+      });
+      if (!img) await fillStorePhoto(Number(id));
+      let note = configured ? '' : 'você ainda não cadastrou essa loja em Programas de Afiliado';
+      if (configured) {
+        // Já gera o link de afiliado para conferir agora (e deixa pronto para publicar)
+        try { await ensureAffiliate(db.prepare('SELECT * FROM offers WHERE id = ?').get(id)); } catch (e) { note = `o link de afiliado falhou: ${e.message}`; }
+      }
+      logEvent('extensao', `oferta capturada: ${title}`, { store });
+      res.json({ id: Number(id), status: note ? 'aviso' : 'ok', store, note });
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
   r.get('/ext/pending', (req, res) => {
     const rows = db.prepare(`SELECT id, original_url FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries, 0) < 2
         ORDER BY created_at DESC LIMIT 30`).all(Date.now() - Number(getConfig().extQueueHours || 12) * 3600000);
@@ -318,6 +351,7 @@ export function createServer({ wa }) {
       'robo-ofertas-extensao/background.js': fs.readFileSync(path.join(dir, 'background.js')),
       'robo-ofertas-extensao/popup.html': fs.readFileSync(path.join(dir, 'popup.html')),
       'robo-ofertas-extensao/popup.js': fs.readFileSync(path.join(dir, 'popup.js')),
+      'robo-ofertas-extensao/capture.js': fs.readFileSync(path.join(dir, 'capture.js')),
       'robo-ofertas-extensao/config.js': `// Endereço do seu robô e a chave da extensão (trate como senha)\nexport const BASE = ${JSON.stringify(origin + BASE)};\nexport const TOKEN = ${JSON.stringify(token)};\n`,
     };
     res.set('content-disposition', 'attachment; filename="robo-ofertas-extensao.zip"').type('application/zip').send(makeZip(files));
@@ -524,7 +558,7 @@ export function createServer({ wa }) {
   // Cabeçalho das imagens (faixa do topo)
   r.get('/api/art/header', async (req, res) => {
     try {
-      const img = await headerImage();
+      const img = await headerImage(req.query.preset || headerChoice());
       const { createCanvas } = await import('@napi-rs/canvas');
       const c = createCanvas(img.width, img.height);
       c.getContext('2d').drawImage(img, 0, 0);
@@ -533,6 +567,15 @@ export function createServer({ wa }) {
       res.status(400).json({ error: e.message });
     }
   });
+  r.get('/api/art/header-presets', h(() => ({ presets: HEADER_PRESETS, current: headerChoice(), hasCustom: !!getConfig().images?.header })));
+  r.post('/api/art/header-preset', h((req) => {
+    const p = String(req.body.preset || '');
+    if (!HEADER_PRESETS[p] && p !== 'custom') throw new Error('cabeçalho desconhecido');
+    const cfg = getConfig();
+    saveConfig({ ...cfg, images: { ...cfg.images, headerPreset: p } });
+    clearHeaderCache();
+    return { ok: true };
+  }));
   r.post('/api/art/header', h((req) => {
     const b64 = String(req.body.imageBase64 || '').replace(/^data:[^,]+,/, '');
     if (!b64) throw new Error('escolha uma imagem');
@@ -543,7 +586,7 @@ export function createServer({ wa }) {
     fs.writeFileSync(path.join(IMAGES_DIR, file), buf);
     const cfg = getConfig();
     const old = cfg.images?.header;
-    saveConfig({ ...cfg, images: { ...cfg.images, header: file } });
+    saveConfig({ ...cfg, images: { ...cfg.images, header: file, headerPreset: 'custom' } });
     if (old && old !== file) fs.rm(path.join(IMAGES_DIR, path.basename(old)), { force: true }, () => {});
     clearHeaderCache();
     return { ok: true, file, recommended: HEADER_SIZE };
@@ -551,7 +594,7 @@ export function createServer({ wa }) {
   r.delete('/api/art/header', h(() => {
     const cfg = getConfig();
     if (cfg.images?.header) fs.rm(path.join(IMAGES_DIR, path.basename(cfg.images.header)), { force: true }, () => {});
-    saveConfig({ ...cfg, images: { ...cfg.images, header: '' } });
+    saveConfig({ ...cfg, images: { ...cfg.images, header: '', headerPreset: 'padrao' } });
     clearHeaderCache();
     return { ok: true };
   }));

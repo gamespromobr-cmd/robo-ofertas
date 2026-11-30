@@ -56,9 +56,9 @@ export function publicLink(affiliateUrl, offer) {
   // Sem endereço configurado, usa o /r do próprio site (já ligado no nginx)
   const base = (cfg.profile.shortBase || (cfg.wordpress?.url ? cfg.wordpress.url.replace(/\/$/, '') + '/r' : '')).replace(/\/$/, '');
   if (offer.store === 'amazon') return affiliateUrl; // Amazon: sempre direto para a Amazon, sem passar por nada
-  // Mercado Livre: a página oficial do programa diz para NÃO usar encurtador de links externo. Sai o link do próprio ML.
-  if (offer.store === 'mercadolivre') return affiliateUrl;
-  const mode = (cfg.linkModes || {})[offer.store] || 'curto';
+  // Mercado Livre: padrão é o link curto do próprio ML (meli.la). A página oficial do programa pede para não usar
+  // encurtador externo; passar pelo seu site é opção sua em Programas de Afiliado.
+  const mode = (cfg.linkModes || {})[offer.store] || (offer.store === 'mercadolivre' ? 'direto' : 'curto');
   if (!base || mode === 'direto') return affiliateUrl;
   const code = makeShortLink(affiliateUrl, { store: offer.store, offerId: offer.id, title: offer.title });
   return `${base}/${code}`;

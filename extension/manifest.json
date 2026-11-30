@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Games Promo – Robô de Ofertas",
-  "description": "Resolve os links travados das ofertas com um clique (ou sozinha) e manda o link da loja para o seu robô.",
-  "version": "2.0.0",
-  "permissions": ["alarms", "tabs", "scripting", "storage", "cookies"],
+  "description": "Captura ofertas da página aberta (ou de um link colado) e resolve links travados, mandando tudo para o Feed do seu robô.",
+  "version": "3.0.0",
+  "permissions": ["alarms", "tabs", "scripting", "storage", "cookies", "activeTab"],
   "host_permissions": [
     "__ROBO_ORIGIN__/*",
     "https://*.amazon.com.br/*", "https://*.mercadolivre.com.br/*", "https://*.shopee.com.br/*",

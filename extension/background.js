@@ -5,6 +5,7 @@
 // 2) AUTOMÁTICO (opcional): com o Chrome aberto, resolve sozinha a fila em janelas minimizadas.
 // 3) SESSÃO (opcional): mantém o cookie do Mercado Livre e da Amazon atualizado no seu robô.
 import { BASE, TOKEN } from './config.js';
+import { readOfferFromPage } from './capture.js';
 
 const STORE_HOST = /(^|\.)(amazon\.com\.br|mercadolivre\.com\.br|mercadolibre\.com|shopee\.com\.br|aliexpress\.com|aliexpress\.us|magazineluiza\.com\.br|kabum\.com\.br|nuuvem\.com|terabyteshop\.com\.br|pichau\.com\.br|casasbahia\.com\.br|americanas\.com\.br)$/i;
 const MAX_POR_RODADA = 5;
@@ -24,7 +25,10 @@ async function api(path, body) {
     headers: { 'content-type': 'application/json', 'x-robo-token': TOKEN },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!r.ok) throw new Error(`robô respondeu ${r.status}`);
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    throw new Error(j.error || `robô respondeu ${r.status}`);
+  }
   return r.json();
 }
 function badge(text, color = '#22D3EE') {
@@ -73,6 +77,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     } else if (msg.type === 'settings') { await chrome.storage.local.set(msg.value); reply({ ok: true }); }
     else if (msg.type === 'run') { await tick(); reply({ ok: true }); }
     else if (msg.type === 'sync') { reply(await syncSessions().catch((e) => ({ error: e.message }))); }
+    else if (msg.type === 'capture-tab') reply(await captureTab(msg.tabId).catch((e) => ({ error: e.message })));
+    else if (msg.type === 'capture-url') reply(await captureUrl(msg.url).catch((e) => ({ error: e.message })));
+    else if (msg.type === 'send') reply(await api('capture', msg.offer).catch((e) => ({ error: e.message })));
   })();
   return true;
 });
@@ -194,4 +201,23 @@ async function syncSessions() {
     out[store] = 'atualizado';
   }
   return out;
+}
+
+// ---------- Capturar oferta (página aberta ou link colado) ----------
+async function captureTab(tabId) {
+  const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: readOfferFromPage });
+  if (!r?.result) throw new Error('não consegui ler esta página');
+  return r.result;
+}
+async function captureUrl(url) {
+  if (!/^https?:\/\//.test(url)) throw new Error('cole um link começando com http');
+  const tab = await chrome.tabs.create({ url, active: false });
+  try {
+    const ok = await waitForStore(tab.id, 25000);
+    if (!ok) throw new Error('o link não abriu uma página de loja');
+    await new Promise((res) => setTimeout(res, 1500)); // páginas que montam o preço depois de carregar
+    return await captureTab(tab.id);
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
 }

@@ -3,6 +3,7 @@ import { WhatsApp } from './wa.js';
 import { Mirrorer } from './mirror.js';
 import { createServer } from './server.js';
 import { getConfig, saveConfig } from './store.js';
+import { db } from './db.js';
 import { ingestMessage, recategorizeOld, backfillAmazonPhotos, crossMatchAll, resetGroupPhotos } from './feed.js';
 import { QueueWorker } from './publish.js';
 import { AutomationRunner } from './automations.js';
@@ -39,6 +40,13 @@ mirrorer = new Mirrorer({ sendToGroup: (jid, payload) => wa.sendToGroup(jid, pay
 setAlertSender(wa);
 recategorizeOld();
 backfillAmazonPhotos();
+if (!getConfig().migrations?.headerDefault) {
+  // Visual padrão das ofertas: foto do produto centralizada com o cabeçalho da marca em cima
+  const c = getConfig();
+  saveConfig({ ...c, images: { ...(c.images || {}), mode: 'arte', template: 'cabecalho' }, migrations: { ...(c.migrations || {}), headerDefault: true } });
+}
+// Links longos do ML gerados antes: refaz na próxima publicação (sai o meli.la ou o link compacto)
+db.prepare("UPDATE offers SET affiliate_url = NULL WHERE store = 'mercadolivre' AND affiliate_url IS NOT NULL AND affiliate_url NOT LIKE '%meli.la%' AND length(affiliate_url) > 110").run();
 if (!getConfig().migrations?.siteDaily) {
   // Site passa a receber as "ofertas do dia" (cota por loja) em vez de toda oferta publicada nos grupos
   const c = getConfig();

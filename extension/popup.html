@@ -9,7 +9,18 @@ li div{flex:1;min-width:0}li b{display:block;white-space:nowrap;overflow:hidden;
 button{background:#22D3EE;color:#0B1220;border:0;border-radius:8px;padding:7px 10px;font-weight:700;cursor:pointer}
 button.sec{background:#111a2e;color:#e6edf7;border:1px solid #2a3a5c}
 footer{padding:10px 14px;display:grid;gap:6px}label{display:flex;gap:6px;align-items:center}
+input{background:#111a2e;color:#e6edf7;border:1px solid #2a3a5c;border-radius:8px;padding:6px 8px;font:inherit}
 </style></head><body>
+<section id="cap" style="padding:12px 14px;border-bottom:1px solid #1e2a44">
+<h1 style="margin-bottom:8px">Mandar oferta para o Feed</h1>
+<div style="display:flex;gap:6px"><button id="capTab">Capturar esta página</button><input id="capUrl" placeholder="ou cole um link…" style="flex:1;min-width:0;background:#111a2e;color:#e6edf7;border:1px solid #2a3a5c;border-radius:8px;padding:6px 8px"><button class="sec" id="capGo">↵</button></div>
+<div id="capForm" style="display:none;margin-top:10px">
+ <div style="display:flex;gap:8px"><img id="cImg" style="width:70px;height:70px;object-fit:contain;background:#fff;border-radius:8px"><textarea id="cTitle" rows="3" style="flex:1;background:#111a2e;color:#e6edf7;border:1px solid #2a3a5c;border-radius:8px;padding:6px"></textarea></div>
+ <div style="display:flex;gap:6px;margin-top:6px"><input id="cPrice" placeholder="Preço" style="width:33%"><input id="cOld" placeholder="De (antigo)" style="width:33%"><input id="cCoupon" placeholder="Cupom" style="width:33%"></div>
+ <button id="cSend" style="width:100%;margin-top:8px">Enviar para o Feed</button>
+</div>
+<p class="muted" id="capMsg" style="margin:6px 0 0"></p>
+</section>
 <header><h1>Links travados</h1><button class="sec" id="run">Verificar agora</button></header>
 <p class="muted" style="padding:8px 14px;margin:0">Clique em <b>Resolver</b>: abre o link, e quando chegar na loja a extensão manda para o robô sozinha.</p>
 <ul id="list"><li class="muted">Carregando…</li></ul>
