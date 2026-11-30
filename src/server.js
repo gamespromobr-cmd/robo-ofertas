@@ -18,11 +18,36 @@ import { renderArt, ART_TEMPLATES, renderCollage, headerImage, clearHeaderCache,
 import { decideCuration } from './automations.js';
 import { renderCoupon } from './publish.js';
 import { vitrineRouter } from './vitrine.js';
+import { makeZip } from './zip.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const brl = (n) => (n == null ? '' : 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
+let extSeen = 0;
+
+// Grava o link da loja numa oferta (colado à mão, pelo favorito ou pela extensão) e já deixa pronta
+async function setOfferLink(id, rawUrl, rawImage, note) {
+  let url = String(rawUrl || '').trim();
+  if (!/^https?:\/\//.test(url)) throw new Error('cole um link começando com http');
+  const img = String(rawImage || '').trim();
+  if (/^https:\/\/[^\s"'<>]+$/.test(img)) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(img.slice(0, 600), id);
+  const cfg = getConfig();
+  const awinMap = await awinDomains(cfg.credentials.awin);
+  let store = detectStore(url, new Set(awinMap.keys()));
+  if (!store || isShortener(url)) {
+    url = await expandUrl(url);
+    store = detectStore(url, new Set(awinMap.keys()));
+  }
+  if (!store) throw new Error('esse link não é de uma loja suportada');
+  const status = configuredStores(cfg.credentials).includes(store) ? 'ok' : 'sem_afiliacao';
+  db.prepare('UPDATE offers SET product_url=?, store=?, product_key=?, status=?, affiliate_url=NULL, resolve_note=?, updated_at=? WHERE id=?')
+    .run(url, store, productKeyFor(store, url), status, note, Date.now(), id);
+  await fillStorePhoto(id);
+  crossMatch(id); // vale também para a mesma oferta vinda de outros grupos
+  return db.prepare('SELECT * FROM offers WHERE id = ?').get(id);
+}
 
 export function createServer({ wa }) {
   const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
@@ -112,6 +137,36 @@ export function createServer({ wa }) {
   r.get('/', (req, res) => res.sendFile(path.join(PUBLIC, verify(cookieOf(req).ro_sess) ? 'index.html' : 'login.html')));
   r.use('/static', express.static(PUBLIC, { index: false }));
 
+  // ---- Extensão do Chrome (autenticada pelo token dela, não pelo login do painel) ----
+  const extAuth = (req, res, next) => {
+    const t = getConfig().extensionToken;
+    if (t && req.get('x-robo-token') === t) { extSeen = Date.now(); return next(); }
+    return res.status(401).json({ error: 'token da extensão inválido: baixe a extensão de novo no painel' });
+  };
+  r.use('/ext', express.json(), extAuth);
+  r.get('/ext/pending', (req, res) => {
+    const rows = db.prepare(`SELECT id, original_url FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries, 0) < 2
+        ORDER BY created_at DESC LIMIT 30`).all(Date.now() - 48 * 3600000);
+    const items = [];
+    for (const o of rows) {
+      const url = JSON.parse(o.original_url || '[]').find((u) => !/chat\.whatsapp|wa\.me|whatsapp\.com\/channel|t\.me\/|instagram|tiktok\.com\/@|youtu|godg\.me|linktr\.ee/i.test(u));
+      if (url) items.push({ id: o.id, url });
+      if (items.length >= 10) break;
+    }
+    res.json({ items });
+  });
+  r.post('/ext/resolved', async (req, res) => {
+    const id = Number(req.body.id);
+    db.prepare('UPDATE offers SET ext_tries = COALESCE(ext_tries, 0) + 1 WHERE id = ?').run(id);
+    if (!req.body.url) return res.json({ ok: false });
+    try {
+      const o = await setOfferLink(id, req.body.url, req.body.image, 'link aberto pela extensão do Chrome');
+      res.json({ ok: true, status: o.status });
+    } catch (e) {
+      res.json({ ok: false, error: e.message });
+    }
+  });
+
   // ---- Daqui para baixo precisa estar logado ----
   const authed = (req, res, next) => (verify(cookieOf(req).ro_sess) ? next() : res.status(401).json({ error: 'login' }));
   r.use('/img', authed, express.static(IMAGES_DIR, { index: false, maxAge: '7d' }));
@@ -184,31 +239,29 @@ export function createServer({ wa }) {
     return db.prepare('SELECT * FROM offers WHERE id = ?').get(req.params.id);
   }));
   // Colar o link do produto numa oferta "sem link"
-  r.post('/api/offer/:id/link', h(async (req) => {
-    let url = String(req.body.url || '').trim();
-    if (!/^https?:\/\//.test(url)) throw new Error('cole um link começando com http');
-    const img = String(req.body.image || '').trim();
-    if (/^https:\/\/[^\s"'<>]+$/.test(img)) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(img.slice(0, 600), req.params.id);
-    const cfg = getConfig();
-    const awinMap = await awinDomains(cfg.credentials.awin);
-    let store = detectStore(url, new Set(awinMap.keys()));
-    if (!store || isShortener(url)) {
-      url = await expandUrl(url);
-      store = detectStore(url, new Set(awinMap.keys()));
-    }
-    if (!store) throw new Error('esse link não é de uma loja suportada');
-    const status = configuredStores(cfg.credentials).includes(store) ? 'ok' : 'sem_afiliacao';
-    db.prepare('UPDATE offers SET product_url=?, store=?, product_key=?, status=?, affiliate_url=NULL, resolve_note=?, updated_at=? WHERE id=?')
-      .run(url, store, productKeyFor(store, url), status, 'link colado à mão', Date.now(), req.params.id);
-    await fillStorePhoto(Number(req.params.id));
-    crossMatch(Number(req.params.id)); // o link colado vale também para a mesma oferta vinda de outros grupos
-    return db.prepare('SELECT * FROM offers WHERE id = ?').get(req.params.id);
-  }));
+  r.post('/api/offer/:id/link', h(async (req) => setOfferLink(Number(req.params.id), req.body.url, req.body.image, 'link colado à mão')));
   r.post('/api/offer/:id/resolve', h(async (req) => resolveOffer(Number(req.params.id))));
   r.post('/api/offer/:id/ignore', h((req) => {
     db.prepare("UPDATE offers SET status='ignorada' WHERE id=?").run(req.params.id);
     return { ok: true };
   }));
+
+  // Extensão do Chrome: baixar já configurada e ver se está ligada
+  r.get('/api/ext-status', h(() => ({ lastSeen: extSeen, pending: db.prepare("SELECT COUNT(*) n FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries,0) < 2").get(Date.now() - 48 * 3600000).n })));
+  r.get('/api/ext-download', (req, res) => {
+    const cfg = getConfig();
+    if (!cfg.extensionToken) saveConfig({ ...cfg, extensionToken: crypto.randomBytes(24).toString('base64url') });
+    const token = getConfig().extensionToken;
+    const proto = req.get('x-forwarded-proto') || req.protocol;
+    const origin = `${proto}://${req.get('host')}`;
+    const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'extension');
+    const files = {
+      'robo-ofertas-extensao/manifest.json': fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8').replace('__ROBO_ORIGIN__', origin),
+      'robo-ofertas-extensao/background.js': fs.readFileSync(path.join(dir, 'background.js')),
+      'robo-ofertas-extensao/config.js': `// Endereço do seu robô e a chave da extensão (trate como senha)\nexport const BASE = ${JSON.stringify(origin + BASE)};\nexport const TOKEN = ${JSON.stringify(token)};\n`,
+    };
+    res.set('content-disposition', 'attachment; filename="robo-ofertas-extensao.zip"').type('application/zip').send(makeZip(files));
+  });
 
   // Publicar
   r.post('/api/publish', h(async (req) => {

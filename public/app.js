@@ -814,7 +814,15 @@ async function changePw() { await guard(async () => { await api('security/passwo
 // ---------- Ferramentas ----------
 async function pFerramentas() {
   const log = await api('log');
-  return `<div class="card"><h2>Converter links</h2><textarea id="cv" placeholder="Cole um ou vários links"></textarea><div class="btns"><button class="btn" onclick="convert()">Converter</button></div><div id="cv-res"></div></div>
+  const ext = await api('ext-status');
+  const on = ext.lastSeen && Date.now() - ext.lastSeen < 3 * 60000;
+  return `<div class="card"><h2>Extensão do Chrome ${on ? '<span class="tag ok">ligada</span>' : '<span class="tag warn">' + (ext.lastSeen ? 'sem sinal desde ' + ago(ext.lastSeen) : 'não instalada') + '</span>'}</h2>
+    <p>Resolve sozinha os links travados/encurtados de outros grupos (ex.: desconto.games): a cada minuto ela pega no robô as ofertas que precisam do link, abre cada uma numa janela minimizada do seu Chrome, lê a página da loja (endereço e foto) e devolve para o robô, que troca pelo seu link de afiliado. Com o Divulgador ligado, a oferta já sai publicada.</p>
+    <p class="muted">${ext.pending} oferta(s) esperando a extensão agora. Funciona enquanto o Chrome deste computador estiver aberto.</p>
+    <ol class="muted" style="padding-left:18px"><li>Baixe o arquivo abaixo e descompacte (vira a pasta <b>robo-ofertas-extensao</b>).</li><li>No Chrome, abra <b>chrome://extensions</b> e ligue o <b>Modo do desenvolvedor</b> (canto de cima, à direita).</li><li>Clique em <b>Carregar sem compactação</b> e escolha a pasta.</li><li>Pronto: o ícone mostra quantas ofertas estão na fila; clique nele para rodar na hora.</li></ol>
+    <div class="btns"><a class="btn" href="api/ext-download">Baixar extensão (já configurada)</a></div>
+    <p class="muted">O arquivo traz a chave da extensão para falar com o seu robô: não compartilhe.</p></div>
+   <div class="card"><h2>Converter links</h2><textarea id="cv" placeholder="Cole um ou vários links"></textarea><div class="btns"><button class="btn" onclick="convert()">Converter</button></div><div id="cv-res"></div></div>
    <div class="card"><h2>Registro de eventos</h2>${log.length ? `<table>${log.map((l) => `<tr><td>${dt(l.at)}</td><td>${esc(l.kind)}</td><td>${esc(l.message)}</td></tr>`).join('')}</table>` : '<p class="muted">Nada registrado.</p>'}</div>`;
 }
 async function convert() {
