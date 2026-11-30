@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Games Promo – Robô de Ofertas",
-  "description": "Abre os links encurtados das ofertas no seu Chrome e manda o link da loja para o seu robô trocar pelo seu link de afiliado.",
-  "version": "1.1.0",
-  "permissions": ["alarms", "tabs", "scripting"],
+  "description": "Resolve os links travados das ofertas com um clique (ou sozinha) e manda o link da loja para o seu robô.",
+  "version": "2.0.0",
+  "permissions": ["alarms", "tabs", "scripting", "storage", "cookies"],
   "host_permissions": [
     "__ROBO_ORIGIN__/*",
     "https://*.amazon.com.br/*", "https://*.mercadolivre.com.br/*", "https://*.shopee.com.br/*",
     "https://*.aliexpress.com/*", "https://*.magazineluiza.com.br/*", "https://*.kabum.com.br/*"
   ],
   "background": { "service_worker": "background.js", "type": "module" },
-  "action": { "default_title": "Robô de Ofertas: clique para verificar agora" }
+  "action": { "default_title": "Robô de Ofertas", "default_popup": "popup.html" }
 }

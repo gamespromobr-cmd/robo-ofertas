@@ -1,20 +1,22 @@
-// Extensão do Robô de Ofertas (Games Promo).
-// Pega no robô as ofertas que chegaram com link encurtado/travado de outro grupo, abre cada link numa janela
-// minimizada do seu Chrome (como se você clicasse), espera chegar na página da loja, lê o endereço e a foto,
-// fecha a janela e devolve para o robô, que troca pelo seu link de afiliado.
+// Extensão do Robô de Ofertas (Games Promo) — versão 2.
+// 1) UM CLIQUE: na lista da extensão (ou no botão "Abrir link do grupo" do painel, ou clicando no link no WhatsApp Web)
+//    você abre o link travado; quando a aba chega na página da loja, a extensão lê o endereço e a foto
+//    e manda para o robô na hora. A oferta já aparece pronta no Feed.
+// 2) AUTOMÁTICO (opcional): com o Chrome aberto, resolve sozinha a fila em janelas minimizadas.
+// 3) SESSÃO (opcional): mantém o cookie do Mercado Livre e da Amazon atualizado no seu robô.
 import { BASE, TOKEN } from './config.js';
 
 const STORE_HOST = /(^|\.)(amazon\.com\.br|mercadolivre\.com\.br|mercadolibre\.com|shopee\.com\.br|aliexpress\.com|aliexpress\.us|magazineluiza\.com\.br|kabum\.com\.br|nuuvem\.com|terabyteshop\.com\.br|pichau\.com\.br|casasbahia\.com\.br|americanas\.com\.br)$/i;
 const MAX_POR_RODADA = 5;
 let running = false;
+let pending = []; // [{ id, url, title, price, store }]
+const watched = new Map(); // tabId -> item (aba aberta por você num link travado)
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.alarms.create('robo', { periodInMinutes: 1 });
-  tick();
-});
+const settings = async () => ({ auto: true, syncSession: false, closeTab: true, ...(await chrome.storage.local.get(['auto', 'syncSession', 'closeTab'])) });
+
+chrome.runtime.onInstalled.addListener(() => { chrome.alarms.create('robo', { periodInMinutes: 1 }); tick(); });
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create('robo', { periodInMinutes: 1 }));
 chrome.alarms.onAlarm.addListener((a) => a.name === 'robo' && tick());
-chrome.action.onClicked.addListener(() => tick());
 
 async function api(path, body) {
   const r = await fetch(`${BASE}/ext/${path}`, {
@@ -25,23 +27,33 @@ async function api(path, body) {
   if (!r.ok) throw new Error(`robô respondeu ${r.status}`);
   return r.json();
 }
-
 function badge(text, color = '#22D3EE') {
   chrome.action.setBadgeBackgroundColor({ color });
   chrome.action.setBadgeText({ text });
+}
+const norm = (u) => { try { const x = new URL(u); x.hash = ''; return x.toString().replace(/\/$/, ''); } catch { return u; } };
+
+async function refreshList() {
+  const { items = [] } = await api('list');
+  pending = items;
+  badge(items.length ? String(items.length) : '');
+  return items;
 }
 
 async function tick() {
   if (running) return;
   running = true;
   try {
-    const { items = [] } = await api('pending');
-    badge(items.length ? String(items.length) : '');
-    for (const it of items.slice(0, MAX_POR_RODADA)) await resolveOne(it);
-    if (items.length) badge('');
-    // Fotos que faltam: lê a página do produto (sem abrir janela) e pega a foto principal (og:image)
-    const { items: fotos = [] } = await api('photos');
-    for (const f of fotos) await photoOne(f);
+    const s = await settings();
+    await refreshList();
+    if (s.auto) {
+      const { items = [] } = await api('pending');
+      for (const it of items.slice(0, MAX_POR_RODADA)) await resolveMinimized(it);
+      const { items: fotos = [] } = await api('photos');
+      for (const f of fotos) await photoOne(f);
+      await refreshList();
+    }
+    if (s.syncSession) await syncSessions();
   } catch (e) {
     console.warn('[robo]', e.message);
     badge('!', '#F87171');
@@ -50,33 +62,93 @@ async function tick() {
   }
 }
 
-async function resolveOne(it) {
+// ---------- Um clique: você abre o link, a extensão captura quando chegar na loja ----------
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  (async () => {
+    if (msg.type === 'list') reply({ items: await refreshList().catch((e) => ({ error: e.message })), settings: await settings() });
+    else if (msg.type === 'open') {
+      const tab = await chrome.tabs.create({ url: msg.item.url, active: true });
+      watched.set(tab.id, msg.item);
+      reply({ ok: true });
+    } else if (msg.type === 'settings') { await chrome.storage.local.set(msg.value); reply({ ok: true }); }
+    else if (msg.type === 'run') { await tick(); reply({ ok: true }); }
+    else if (msg.type === 'sync') { reply(await syncSessions().catch((e) => ({ error: e.message }))); }
+  })();
+  return true;
+});
+
+// Qualquer aba que abrir um link travado da lista (pelo painel, pelo WhatsApp Web, pela extensão) é acompanhada
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  const url = tab.url || info.url || '';
+  if (!url) return;
+  if (!watched.has(tabId)) {
+    const it = pending.find((p) => norm(p.url) === norm(url));
+    if (it) watched.set(tabId, it);
+    return;
+  }
+  let host = '';
+  try { host = new URL(url).hostname; } catch { return; }
+  if (!STORE_HOST.test(host) || tab.status !== 'complete') return;
+  const item = watched.get(tabId);
+  watched.delete(tabId);
+  const data = await readStorePage(tabId, url);
+  try {
+    const r = await api('resolved', { id: item.id, url: data.url, image: data.image });
+    pending = pending.filter((p) => p.id !== item.id);
+    badge(pending.length ? String(pending.length) : '');
+    await toast(tabId, r.ok ? `✔ Enviado ao robô: ${r.status === 'ok' ? 'oferta pronta no Feed' : 'link salvo (loja sem afiliação)'}` : `Não deu: ${r.error || 'erro'}`, r.ok);
+    if (r.ok && (await settings()).closeTab) setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 1800);
+  } catch (e) {
+    await toast(tabId, 'Robô fora do ar: ' + e.message, false);
+  }
+});
+chrome.tabs.onRemoved.addListener((id) => watched.delete(id));
+
+async function readStorePage(tabId, url) {
+  const out = { url, image: '' };
+  try {
+    const [r] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const og = document.querySelector('meta[property="og:image"]')?.content || '';
+        let product = '';
+        if (/\/social\//.test(location.pathname)) {
+          const a = document.querySelector('.rl-card-featured a.poly-component__title, a.poly-component__title, a[href*="/p/MLB"], a[href*="MLB-"]');
+          product = a ? a.href : '';
+        }
+        return { og, product };
+      },
+    });
+    if (r?.result?.product) out.url = r.result.product;
+    out.image = r?.result?.og || '';
+  } catch { /* página sem permissão: segue só com o endereço */ }
+  return out;
+}
+async function toast(tabId, text, ok) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      args: [text, ok],
+      func: (t, good) => {
+        const d = document.createElement('div');
+        d.textContent = t;
+        d.style.cssText = `position:fixed;z-index:2147483647;top:16px;right:16px;padding:12px 16px;border-radius:10px;font:600 14px system-ui;color:#0B1220;background:${good ? '#22D3EE' : '#F87171'};box-shadow:0 6px 20px rgba(0,0,0,.3)`;
+        document.body.appendChild(d);
+        setTimeout(() => d.remove(), 4000);
+      },
+    });
+  } catch { /* sem permissão para mostrar aviso nessa página */ }
+}
+
+// ---------- Automático: janelas minimizadas ----------
+async function resolveMinimized(it) {
   let win = null;
-  let result = { id: it.id, url: null, image: '' };
+  const result = { id: it.id, url: null, image: '' };
   try {
     win = await chrome.windows.create({ url: it.url, state: 'minimized', focused: false });
     const tabId = win.tabs[0].id;
     const final = await waitForStore(tabId, 30000);
-    if (final) {
-      result.url = final;
-      try {
-        const [r] = await chrome.scripting.executeScript({
-          target: { tabId },
-          func: () => {
-            const og = document.querySelector('meta[property="og:image"]')?.content || '';
-            // Vitrine "social" do Mercado Livre: pega o produto em destaque
-            let product = '';
-            if (/\/social\//.test(location.pathname)) {
-              const a = document.querySelector('.rl-card-featured a.poly-component__title, a.poly-component__title, a[href*="/p/MLB"], a[href*="MLB-"]');
-              product = a ? a.href : '';
-            }
-            return { og, product };
-          },
-        });
-        if (r?.result?.product) result.url = r.result.product;
-        result.image = r?.result?.og || '';
-      } catch { /* sem permissão nessa página: segue só com o endereço */ }
-    }
+    if (final) Object.assign(result, await readStorePage(tabId, final));
   } catch (e) {
     console.warn('[robo] falha ao abrir', it.url, e.message);
   } finally {
@@ -84,7 +156,19 @@ async function resolveOne(it) {
   }
   await api('resolved', result).catch(() => {});
 }
-
+function waitForStore(tabId, ms) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (u) => { if (done) return; done = true; clearTimeout(timer); chrome.tabs.onUpdated.removeListener(onUpd); resolve(u); };
+    const timer = setTimeout(() => finish(null), ms);
+    const onUpd = (id, info, tab) => {
+      if (id !== tabId) return;
+      const u = tab.url || info.url || '';
+      try { if (STORE_HOST.test(new URL(u).hostname) && tab.status === 'complete') finish(u); } catch { /* vazio */ }
+    };
+    chrome.tabs.onUpdated.addListener(onUpd);
+  });
+}
 async function photoOne(f) {
   let image = '';
   try {
@@ -92,30 +176,22 @@ async function photoOne(f) {
     const html = (await r.text()).slice(0, 800000);
     const m = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
     image = m ? m[1].replace(/&amp;/g, '&') : '';
-  } catch (e) {
-    console.warn('[robo] foto', f.url, e.message);
-  }
+  } catch (e) { console.warn('[robo] foto', f.url, e.message); }
   await api('photo', { id: f.id, image }).catch(() => {});
 }
 
-function waitForStore(tabId, ms) {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (u) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      chrome.tabs.onUpdated.removeListener(onUpd);
-      resolve(u);
-    };
-    const timer = setTimeout(() => finish(null), ms);
-    const onUpd = (id, info, tab) => {
-      if (id !== tabId) return;
-      const u = tab.url || info.url || '';
-      try {
-        if (STORE_HOST.test(new URL(u).hostname) && (info.status === 'complete' || tab.status === 'complete')) finish(u);
-      } catch { /* endereço ainda vazio */ }
-    };
-    chrome.tabs.onUpdated.addListener(onUpd);
-  });
+// ---------- Sessão do ML e da Amazon (opcional, desligado por padrão) ----------
+let lastSent = {};
+async function syncSessions() {
+  const out = {};
+  for (const [store, domain, must] of [['mercadolivre', 'mercadolivre.com.br', /ssid|orgnickp|orguseridp/i], ['amazon', 'amazon.com.br', /session-id|at-acbbr|sess-at/i]]) {
+    const cookies = await chrome.cookies.getAll({ domain });
+    if (!cookies.some((c) => must.test(c.name))) { out[store] = 'não logado'; continue; }
+    const header = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+    if (lastSent[store] === header) { out[store] = 'sem mudança'; continue; }
+    await api('session', { store, cookie: header });
+    lastSent[store] = header;
+    out[store] = 'atualizado';
+  }
+  return out;
 }

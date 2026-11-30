@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { getConfig, saveConfig, getHistory, getOffer } from './store.js';
 import { buildOffer, DEFAULT_MIRROR } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener, blockedHosts } from './links.js';
-import { db, IMAGES_DIR } from './db.js';
+import { db, IMAGES_DIR, logEvent } from './db.js';
 import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto, crossMatch, rememberLink } from './feed.js';
 import { publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy } from './publish.js';
 import { listAutomations, saveAutomation, previewAutomation, DEFAULT_AUTOMATION } from './automations.js';
@@ -146,6 +146,28 @@ export function createServer({ wa }) {
     return res.status(401).json({ error: 'token da extensão inválido: baixe a extensão de novo no painel' });
   };
   r.use('/ext', express.json(), extAuth);
+  const GROUP_LINK = /chat\.whatsapp|wa\.me|whatsapp\.com\/channel|t\.me\/|instagram|tiktok\.com\/@|youtu|godg\.me|linktr\.ee/i;
+  // Lista para resolver com um clique (todas as travadas recentes, mesmo as que a automática já tentou)
+  r.get('/ext/list', (req, res) => {
+    const rows = db.prepare(`SELECT id, title, price, store, original_url FROM offers WHERE status = 'sem_link' AND created_at > ?
+        ORDER BY created_at DESC LIMIT 60`).all(Date.now() - Number(getConfig().extQueueHours || 12) * 3600000);
+    const items = [];
+    for (const o of rows) {
+      const url = JSON.parse(o.original_url || '[]').find((u) => !GROUP_LINK.test(u));
+      if (url) items.push({ id: o.id, url, title: o.title, price: o.price, store: o.store });
+    }
+    res.json({ items });
+  });
+  // Sessão do ML/Amazon enviada pela extensão (opção que você liga na extensão). Não vai para o log.
+  r.post('/ext/session', (req, res) => {
+    const store = String(req.body.store || '');
+    const cookie = String(req.body.cookie || '');
+    if (!['mercadolivre', 'amazon'].includes(store) || cookie.length < 20 || cookie.length > 20000) return res.status(400).json({ error: 'dados inválidos' });
+    const cfg = getConfig();
+    saveConfig({ ...cfg, credentials: { ...cfg.credentials, [store]: { ...cfg.credentials[store], cookie } } });
+    logEvent('extensao', `sessão de ${store} atualizada pela extensão`);
+    res.json({ ok: true });
+  });
   r.get('/ext/pending', (req, res) => {
     const rows = db.prepare(`SELECT id, original_url FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries, 0) < 2
         ORDER BY created_at DESC LIMIT 30`).all(Date.now() - Number(getConfig().extQueueHours || 12) * 3600000);
@@ -278,6 +300,8 @@ export function createServer({ wa }) {
     const files = {
       'robo-ofertas-extensao/manifest.json': fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8').replace('__ROBO_ORIGIN__', origin),
       'robo-ofertas-extensao/background.js': fs.readFileSync(path.join(dir, 'background.js')),
+      'robo-ofertas-extensao/popup.html': fs.readFileSync(path.join(dir, 'popup.html')),
+      'robo-ofertas-extensao/popup.js': fs.readFileSync(path.join(dir, 'popup.js')),
       'robo-ofertas-extensao/config.js': `// Endereço do seu robô e a chave da extensão (trate como senha)\nexport const BASE = ${JSON.stringify(origin + BASE)};\nexport const TOKEN = ${JSON.stringify(token)};\n`,
     };
     res.set('content-disposition', 'attachment; filename="robo-ofertas-extensao.zip"').type('application/zip').send(makeZip(files));

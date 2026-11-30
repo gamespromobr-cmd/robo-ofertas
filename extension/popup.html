@@ -1,0 +1,22 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<style>
+body{width:360px;margin:0;font:13px system-ui,sans-serif;background:#0B1220;color:#e6edf7}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid #1e2a44}
+h1{font-size:14px;margin:0}.muted{color:#8a97b0}
+ul{list-style:none;margin:0;padding:0;max-height:330px;overflow:auto}
+li{display:flex;gap:8px;align-items:center;padding:9px 14px;border-bottom:1px solid #1e2a44}
+li div{flex:1;min-width:0}li b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{background:#22D3EE;color:#0B1220;border:0;border-radius:8px;padding:7px 10px;font-weight:700;cursor:pointer}
+button.sec{background:#111a2e;color:#e6edf7;border:1px solid #2a3a5c}
+footer{padding:10px 14px;display:grid;gap:6px}label{display:flex;gap:6px;align-items:center}
+</style></head><body>
+<header><h1>Links travados</h1><button class="sec" id="run">Verificar agora</button></header>
+<p class="muted" style="padding:8px 14px;margin:0">Clique em <b>Resolver</b>: abre o link, e quando chegar na loja a extensão manda para o robô sozinha.</p>
+<ul id="list"><li class="muted">Carregando…</li></ul>
+<footer>
+<label><input type="checkbox" id="auto"> Resolver sozinho em janela minimizada (com o Chrome aberto)</label>
+<label><input type="checkbox" id="closeTab"> Fechar a aba depois de enviar</label>
+<label><input type="checkbox" id="syncSession"> Manter a sessão do Mercado Livre e da Amazon atualizada no robô</label>
+<span class="muted" id="sync"></span>
+</footer>
+<script src="popup.js"></script></body></html>
