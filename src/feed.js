@@ -70,6 +70,7 @@ export async function resolveOffer(offerId) {
   let productUrl = null;
   let note = [];
   let blocked = false;
+  let directLink = false; // o post trouxe o link da loja (sem encurtador próprio de outro grupo)
 
   for (const raw of parsedUrls) {
     try {
@@ -81,6 +82,7 @@ export async function resolveOffer(offerId) {
       if (s) {
         store = s;
         productUrl = final;
+        directLink = true;
         break;
       }
       note.push(`link sem loja conhecida (${new URL(final).hostname})`);
@@ -129,6 +131,8 @@ export async function resolveOffer(offerId) {
       match_score=COALESCE(?, match_score), image_url=COALESCE(image_url, ?), affiliate_url=COALESCE(?, affiliate_url), updated_at=? WHERE id=?`)
     .run(store, productUrl, key, status, note.join(' · ') || null, badge, drop,
       fields.match_score ?? null, fields.image_url ?? null, fields.affiliate_url ?? null, Date.now(), offerId);
+  // Post com link direto da loja: a foto do post é a do produto (quem esconde o link é quem põe faixa/QR na foto)
+  if (directLink) db.prepare('UPDATE offers SET photo_ok = 1 WHERE id = ?').run(offerId);
   if (productUrl) await fillStorePhoto(offerId);
   if (fields.image_url) dropGroupPhoto(offerId);
   crossMatch(offerId);
@@ -374,4 +378,18 @@ export function backfillAmazonPhotos() {
 export function crossMatchAll() {
   const rows = db.prepare("SELECT id FROM offers WHERE status = 'sem_link' AND created_at > ?").all(Date.now() - MATCH_WINDOW);
   return rows.reduce((n, r) => n + crossMatch(r.id), 0);
+}
+
+// Ofertas antigas que vieram com link direto da loja: libera a foto do post para publicar
+export function backfillPhotoOk() {
+  const rows = db.prepare("SELECT id, original_url FROM offers WHERE source = 'grupo' AND COALESCE(photo_ok,0) = 0 AND product_url IS NOT NULL AND image_path IS NOT NULL").all();
+  let n = 0;
+  for (const r of rows) {
+    const urls = JSON.parse(r.original_url || '[]');
+    if (urls.length && urls.every((u) => { try { const h = new URL(u).hostname; return detectStore(u) || /meli\.la|amzn|link\.amazon|shope|aliexpress/.test(h); } catch { return false; } })) {
+      db.prepare('UPDATE offers SET photo_ok = 1 WHERE id = ?').run(r.id);
+      n++;
+    }
+  }
+  return n;
 }

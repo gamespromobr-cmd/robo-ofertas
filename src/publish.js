@@ -310,12 +310,18 @@ export class QueueWorker {
     db.prepare("UPDATE queue SET status='enviando' WHERE id=?").run(item.id);
     try {
       let image = null;
-      if (item.image_path) image = fs.readFileSync(path.join(IMAGES_DIR, item.image_path));
-      else if (item.image_url) {
-        const r = await fetch(item.image_url, { signal: AbortSignal.timeout(15000) });
-        if (r.ok) image = Buffer.from(await r.arrayBuffer());
+      try {
+        if (item.image_path) image = fs.readFileSync(path.join(IMAGES_DIR, item.image_path));
+        else if (item.image_url) {
+          const r = await fetch(item.image_url, { headers: { 'user-agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(15000) });
+          if (r.ok && /image/.test(r.headers.get('content-type') || 'image')) image = Buffer.from(await r.arrayBuffer());
+        }
+      } catch (e) {
+        logEvent('fila', 'foto não carregou', { id: item.id, error: e.message });
       }
-      await this.wa.sendToGroup(item.target_jid, { text: item.text, image, linkPreview: !image && !!item.link_preview });
+      if (image && image.length < 1500) image = null; // imagem vazia (ex.: 1x1 da Amazon)
+      // Foto não carregou: manda com a prévia do link em vez de texto puro
+      await this.wa.sendToGroup(item.target_jid, { text: item.text, image, linkPreview: !image && (!!item.link_preview || !!item.image_url || !!item.image_path) });
       db.prepare("UPDATE queue SET status='enviada', sent_at=?, attempts=attempts+1 WHERE id=?").run(Date.now(), item.id);
     } catch (e) {
       const attempts = item.attempts + 1;
