@@ -43,6 +43,19 @@ async function uploadImage(a, offer) {
   return media.id;
 }
 
+const esc = (t) => String(t || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// Descrição curta da oferta: "De R$ 499,90 por R$ 379,90 (24% OFF) na Amazon · em até 10x sem juros · Frete grátis · Cupom: GAMER10"
+export function describe(offer, storeLabel, brl) {
+  const parts = [];
+  const old = offer.old_price && offer.old_price > (offer.price || 0) ? offer.old_price : null;
+  const disc = offer.discount || (old ? Math.round((1 - offer.price / old) * 100) : null);
+  parts.push(`${old ? `De ${brl(old)} por ` : 'Por '}${brl(offer.price)}${disc ? ` (${disc}% OFF)` : ''} ${['mercadolivre', 'aliexpress'].includes(offer.store) ? 'no' : 'na'} ${storeLabel(offer.store)}`.replace(/^Por R\$/, 'Por R$'));
+  if (offer.installments) parts.push(String(offer.installments).replace(/^Em /, 'em '));
+  if (offer.free_shipping) parts.push('Frete grátis');
+  if (offer.coupon) parts.push(`Cupom: ${offer.coupon}`);
+  return parts.join(' · ');
+}
+
 export async function publishToWordpress(offer, affiliateUrl, publicUrl) {
   const cfg = getConfig();
   const a = auth(cfg);
@@ -72,8 +85,8 @@ export async function publishToWordpress(offer, affiliateUrl, publicUrl) {
     body: JSON.stringify({
       title: offer.title,
       status: a.w.status || 'publish',
-      excerpt: [storeLabel(offer.store), offer.free_shipping ? 'Frete grátis' : ''].filter(Boolean).join(' · '),
-      content: `<p><a href="${publicUrl}" rel="nofollow sponsored noopener" target="_blank">Ver oferta na ${storeLabel(offer.store)}</a></p>`,
+      excerpt: describe(offer, storeLabel, brl),
+      content: `<p>${esc(describe(offer, storeLabel, brl))}</p><p><a href="${publicUrl}" rel="nofollow sponsored noopener" target="_blank">Ver oferta na ${storeLabel(offer.store)}</a></p><p><small>Preço e disponibilidade conferidos na hora da publicação e podem mudar a qualquer momento.</small></p>`,
       featured_media: featured || undefined,
       loja: loja ? [loja] : undefined,
       meta,

@@ -35,12 +35,13 @@ const DEFAULT_CONFIG = {
   // Alertas no WhatsApp (sessão do ML expirada, número desconectado, falhas na fila)
   alerts: { phone: '', mlSession: true, waDisconnected: true, queueFailures: true },
   // Publicação no site (WordPress)
-  wordpress: { enabled: false, url: 'https://www.gamespromo.com.br', user: '', appPassword: '', status: 'publish', metaMap: '{}', auto: true },
+  wordpress: { enabled: false, url: 'https://www.gamespromo.com.br', user: '', appPassword: '', status: 'publish', metaMap: '{}', auto: false },
   // Espelhamentos
   mirrors: [],
   mlHub: { enabled: true, intervalMin: 30, pages: 3 }, // Produtos selecionados do ML no Feed
   extQueueHours: 12, // ofertas travadas esperam a extensão por até X horas
   smartLink: { enabled: false, groups: [], limit: 1000, warnPct: 90, fallback: '' },
+  siteDaily: { enabled: true, perStore: { amazon: 5, mercadolivre: 5, shopee: 5 }, startHour: 8, endHour: 22, minDiscount: 0 },
   feedAllGroups: true, // Feed lê todos os grupos em que o número não é admin
   feedExclude: [], // grupos que não entram no Feed mesmo com "todos" ligado
   // Envio

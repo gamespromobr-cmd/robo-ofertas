@@ -245,6 +245,15 @@ function storeSearchUrl(o) {
   return { amazon: `https://www.amazon.com.br/s?k=${e}`, mercadolivre: `https://lista.mercadolivre.com.br/${slug}`, shopee: `https://shopee.com.br/search?keyword=${e}`,
     aliexpress: `https://pt.aliexpress.com/w/wholesale-${slug}.html`, magalu: `https://www.magazineluiza.com.br/busca/${e}/`, kabum: `https://www.kabum.com.br/busca/${slug}` }[o.store] || `https://www.google.com/search?q=${e}`;
 }
+async function siteDailyStatusLoad() {
+  const el = $('#sd-status'); if (!el) return;
+  try {
+    const r = await api('site-daily');
+    el.innerHTML = (S.cfg.wordpress?.enabled ? '' : '<b>O WordPress está desligado abaixo: ligue e coloque a senha de aplicativo para as ofertas entrarem no site.</b><br>') +
+      'Hoje: ' + Object.entries(r.stores).map(([k, v]) => `${store(k)} ${v.done}/${v.quota}`).join(' · ');
+  } catch (e) { el.textContent = e.message; }
+}
+async function siteDailyRun(b) { b.disabled = true; await guard(async () => { const r = await api('site-daily/run', {}); toast(r.posted ? `${r.posted} oferta(s) publicada(s) no site ✔` : 'Nada para publicar agora (cota do horário já cumprida, sem oferta completa ou WordPress desligado)', !r.posted); siteDailyStatusLoad(); }); b.disabled = false; }
 async function saveSmartLink() {
   const groups = pickedGroups('sl-groups').filter((j) => !j.startsWith('list:'));
   S.cfg.smartLink = { ...(S.cfg.smartLink || {}), enabled: $('#sl-on').checked, limit: Number($('#sl-limit').value) || 1000, warnPct: Number($('#sl-warn').value) || 90, fallback: $('#sl-fb').value.trim(), groups };
@@ -825,11 +834,18 @@ function pConfig() {
     encurtador: `<div class="card"><h2>Encurtador próprio</h2><label>Endereço base dos links curtos</label><input type="url" id="s-short" value="${esc(p.shortBase)}" placeholder="https://www.gamespromo.com.br/r">
       <p class="muted">Cada oferta vira algo como gamespromo.com.br/r/Ab12Cd, com contagem de cliques (veja em Links e cliques). Já está funcionando no seu domínio, sem precisar mexer em DNS. Em Programas de Afiliado você escolhe, por loja, se o link sai curto ou direto.</p>
       <p class="muted">Quer um domínio curto só para isso (como o desconto.games deles)? Compre um domínio, aponte para o IP da VPS e eu configuro.</p></div>`,
-    wordpress: `<div class="card"><h2>Publicar no WordPress</h2><label class="inline"><input type="checkbox" id="w-on" ${w.enabled ? 'checked' : ''}> Ligado</label>
+    wordpress: `<div class="card"><h2>Ofertas do dia no site (/ofertas)</h2>
+      <p class="muted">Automático: o robô escolhe as melhores ofertas de cada loja (selo de preço e maior desconto) e publica no site, espalhadas entre o horário de início e fim. Só entram ofertas completas: foto da loja, preço, descrição e o seu link de afiliado.</p>
+      <label class="inline"><input type="checkbox" id="sd-on" ${(S.cfg.siteDaily?.enabled ?? true) ? 'checked' : ''}> Ligado</label>
+      <div class="row">${[['amazon', 'Amazon'], ['mercadolivre', 'Mercado Livre'], ['shopee', 'Shopee']].map(([k, n]) => `<div><label>${n} por dia</label><input type="number" min="0" max="50" id="sd-${k}" value="${S.cfg.siteDaily?.perStore?.[k] ?? 5}"></div>`).join('')}</div>
+      <div class="row"><div><label>Começa às (h)</label><input type="number" min="0" max="23" id="sd-start" value="${S.cfg.siteDaily?.startHour ?? 8}"></div><div><label>Termina às (h)</label><input type="number" min="1" max="24" id="sd-end" value="${S.cfg.siteDaily?.endHour ?? 22}"></div><div><label>Desconto mínimo (%)</label><input type="number" min="0" max="90" id="sd-disc" value="${S.cfg.siteDaily?.minDiscount ?? 0}"></div></div>
+      <div id="sd-status" class="muted">Carregando…</div>
+      <div class="btns"><button class="btn sec" onclick="siteDailyRun(this)">Publicar a próxima agora</button></div></div>
+     <div class="card"><h2>Publicar no WordPress</h2><label class="inline"><input type="checkbox" id="w-on" ${w.enabled ? 'checked' : ''}> Ligado</label>
       <div class="row"><div><label>Endereço do site</label><input type="url" id="w-url" value="${esc(w.url)}"></div><div><label>Usuário</label><input type="text" id="w-user" value="${esc(w.user)}" placeholder="gp-editor"></div></div>
       <label>Senha de aplicativo</label><input type="password" id="w-pass" value="${esc(w.appPassword)}" autocomplete="off"><p class="muted">WordPress → Usuários → Perfil → Senhas de aplicativo → nome "robo".</p>
       <div class="row"><div><label>As ofertas entram</label><select id="w-status"><option value="publish" ${w.status !== 'draft' ? 'selected' : ''}>Publicadas</option><option value="draft" ${w.status === 'draft' ? 'selected' : ''}>Como rascunho</option></select></div></div>
-      <label class="inline"><input type="checkbox" id="w-auto" ${w.auto !== false ? 'checked' : ''}> Toda oferta publicada nos grupos também vai para a página /ofertas do site (cada oferta entra uma vez só)</label>
+      <label class="inline"><input type="checkbox" id="w-auto" ${w.auto ? 'checked' : ''}> Além das ofertas do dia, mandar para o site toda oferta publicada nos grupos</label>
       <p class="muted">Com o WordPress ligado, a página /vitrine do robô manda o visitante para /ofertas do site, e a vitrine já fica fora do Google. Os campos do tema (link, preço, preço antigo, parcelamento, cupom e "menor preço") já são preenchidos sozinhos.</p>
       <label>Campos extras do tema (avançado, opcional)</label><textarea id="w-meta" style="font-family:monospace">${esc(w.metaMap)}</textarea></div>`,
     prefs: `<div class="card"><h2>Alertas no WhatsApp</h2><label>Seu número pessoal (com DDI e DDD)</label><input type="text" id="al-phone" value="${esc(al.phone)}" placeholder="5562999999999">
@@ -840,6 +856,7 @@ function pConfig() {
     seguranca: `<div class="card"><h2>Senha do painel</h2><label>Senha atual</label><input type="password" id="pw-cur" autocomplete="current-password"><label>Senha nova (mín. 10 caracteres)</label><input type="password" id="pw-new" autocomplete="new-password">
       <div class="btns"><button class="btn" onclick="changePw()">Trocar senha</button></div><p class="muted">Depois de trocar, você precisa entrar de novo.</p></div>`,
   }[cfgTab];
+  if (cfgTab === 'wordpress') setTimeout(siteDailyStatusLoad, 50);
   return head + body + (cfgTab !== 'seguranca' ? '<div class="btns"><button class="btn" onclick="saveConfigTab()">Salvar</button></div>' : '');
 }
 async function saveConfigTab() {
@@ -850,6 +867,8 @@ async function saveConfigTab() {
   if (cfgTab === 'redes') { v.social = Object.fromEntries(['instagram', 'facebook', 'whatsapp', 'telegram', 'youtube', 'x', 'twitch'].map((k) => [k, val('#v-s-' + k)])); Object.assign(S.cfg.profile, { instagram: val('#p-insta'), site: val('#p-site') }); }
   if (cfgTab === 'encurtador') S.cfg.profile.shortBase = (val('#s-short') || '').replace(/\/$/, '');
   if (cfgTab === 'wordpress') S.cfg.wordpress = { enabled: $('#w-on').checked, url: val('#w-url'), user: val('#w-user'), appPassword: val('#w-pass'), status: val('#w-status'), metaMap: $('#w-meta').value, auto: $('#w-auto').checked };
+    const sd = S.cfg.siteDaily || {};
+    S.cfg.siteDaily = { ...sd, enabled: $('#sd-on').checked, startHour: Number($('#sd-start').value) || 8, endHour: Number($('#sd-end').value) || 22, minDiscount: Number($('#sd-disc').value) || 0, perStore: { amazon: Number($('#sd-amazon').value) || 0, mercadolivre: Number($('#sd-mercadolivre').value) || 0, shopee: Number($('#sd-shopee').value) || 0 } };
   if (cfgTab === 'prefs') { S.cfg.alerts = { phone: val('#al-phone'), mlSession: $('#al-ml').checked, queueFailures: $('#al-q').checked }; Object.assign(S.cfg.sending, { minDelaySec: Number(val('#s-min')), maxDelaySec: Number(val('#s-max')) }); }
   await saveCfg();
 }

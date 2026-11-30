@@ -22,6 +22,7 @@ import { makeZip } from './zip.js';
 import { syncMlHub } from './mlhub.js';
 import { mlPhotoState } from './photos.js';
 import { pickGroup, countSmartClick, smartStats } from './smartlink.js';
+import { siteDailyStatus, runSiteDaily } from './siteauto.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -322,6 +323,8 @@ export function createServer({ wa }) {
     res.set('content-disposition', 'attachment; filename="robo-ofertas-extensao.zip"').type('application/zip').send(makeZip(files));
   });
 
+  r.get('/api/site-daily', h(() => siteDailyStatus()));
+  r.post('/api/site-daily/run', h(async () => ({ posted: await runSiteDaily() })));
   r.get('/api/smartlink', h(() => ({ stats: smartStats(wa) })));
   r.post('/api/mlhub/sync', h(async () => ({ added: await syncMlHub({ pages: Number(getConfig().mlHub?.pages || 3) }) })));
 

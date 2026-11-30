@@ -99,7 +99,8 @@ addColumn('offers', 'wp_link', 'TEXT');
 addColumn('offers', 'photo_ok', 'INTEGER DEFAULT 0');
 addColumn('offers', 'ext_tries', 'INTEGER DEFAULT 0');
 addColumn('offers', 'photo_tries', 'INTEGER DEFAULT 0');
-addColumn('offers', 'srv_photo_tries', 'INTEGER DEFAULT 0'); // tentativas do servidor de pegar a foto do ML // vezes que a extensão tentou buscar a foto na loja // vezes que a extensão tentou abrir o link travado // foto do post é a foto da loja (prévia de link direto da loja)
+addColumn('offers', 'srv_photo_tries', 'INTEGER DEFAULT 0');
+addColumn('offers', 'wp_posted_at', 'INTEGER'); // quando entrou no site (ofertas do dia) // tentativas do servidor de pegar a foto do ML // vezes que a extensão tentou buscar a foto na loja // vezes que a extensão tentou abrir o link travado // foto do post é a foto da loja (prévia de link direto da loja)
 db.exec(`
 CREATE TABLE IF NOT EXISTS cta_lists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
 -- Memória de links já resolvidos: link encurtado/travado -> link da loja (reaproveitado por todos os grupos)

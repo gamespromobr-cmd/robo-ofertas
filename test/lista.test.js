@@ -212,3 +212,34 @@ test('link inteligente: manda para o primeiro grupo com vaga e pula os cheios', 
   wa.groups.get('b@g.us').size = 1000;
   assert.equal((await pickGroup(wa)).url, 'https://chat.whatsapp.com/CODE-c');
 });
+
+test('ofertas do dia no site: só ofertas completas, uma por loja por rodada, respeita a cota', async () => {
+  const site = await import('../src/siteauto.js');
+  const wp = await import('../src/wp.js');
+  saveConfig({ ...getConfig(), wordpress: { enabled: true, url: 'https://site.test', user: 'u', appPassword: 'p p', status: 'publish', metaMap: '{}' },
+    siteDaily: { enabled: true, perStore: { amazon: 2, mercadolivre: 0, shopee: 0 }, startHour: 0, endHour: 24 },
+    credentials: { ...getConfig().credentials, amazon: { tag: 'gp-20' } } });
+  const now = Date.now();
+  const ins = (title, img, price) => db.prepare(`INSERT INTO offers (created_at, updated_at, source, title, store, price, status, product_url, image_url, affiliate_url, discount)
+    VALUES (?, ?, 'manual', ?, 'amazon', ?, 'ok', 'https://www.amazon.com.br/dp/B0SITE0001', ?, 'https://www.amazon.com.br/dp/B0SITE0001?tag=gp-20', 30)`).run(now, now, title, price, img).lastInsertRowid;
+  const semFoto = ins('Produto sem foto nenhuma', null, 100);
+  const comFoto = ins('Controle DualSense Branco PS5', 'https://m.media-amazon.com/images/P/B0SITE0001.01._SL1000_.jpg', 379.9);
+  const orig = globalThis.fetch;
+  const posts = [];
+  globalThis.fetch = async (u, o) => {
+    u = String(u);
+    if (u.includes('media-amazon')) return new Response(Buffer.alloc(5000), { status: 200, headers: { 'content-type': 'image/jpeg' } });
+    if (u.endsWith('/media')) return Response.json({ id: 7 });
+    if (u.includes('/loja?search')) return Response.json([{ id: 3, name: 'Amazon' }]);
+    if (u.endsWith('/oferta')) { posts.push(JSON.parse(o.body)); return Response.json({ id: 99, link: 'https://site.test/oferta/x' }); }
+    throw new Error('inesperado ' + u);
+  };
+  try {
+    assert.equal(await site.runSiteDaily(), 1);
+    assert.equal(posts[0].title, 'Controle DualSense Branco PS5');
+    assert.match(posts[0].excerpt, /R\$ 379,90 \(30% OFF\) na Amazon/);
+    assert.equal(posts[0].featured_media, 7);
+    assert.equal(db.prepare('SELECT wp_post_id FROM offers WHERE id = ?').get(semFoto).wp_post_id, null);
+    assert.ok(db.prepare('SELECT wp_posted_at FROM offers WHERE id = ?').get(comFoto).wp_posted_at);
+  } finally { globalThis.fetch = orig; }
+});

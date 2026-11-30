@@ -175,7 +175,7 @@ export async function publishOffer(offerId, { targets = [], templateId, at, orig
   let siteResult = null;
   if (site) {
     try {
-      siteResult = fresh.wp_post_id ? { id: fresh.wp_post_id, link: fresh.wp_link, existing: true } : await publishToWordpress(fresh, aff, link);
+      siteResult = fresh.wp_post_id > 0 ? { id: fresh.wp_post_id, link: fresh.wp_link, existing: true } : await publishToWordpress(fresh, aff, link);
     } catch (e) {
       siteResult = { error: e.message };
       logEvent('site', 'falha ao publicar no site', { offerId, error: e.message });
@@ -275,7 +275,7 @@ export async function publishList(offerIds, { targets = [], title, text, at, ima
   const wp = getConfig().wordpress || {};
   for (const o of built.offers) {
     db.prepare('UPDATE offers SET published_count = published_count + 1, last_published_at = ? WHERE id = ?').run(Date.now(), o.id);
-    if ((site || (wp.enabled && wp.auto)) && !o.wp_post_id) {
+    if ((site || (wp.enabled && wp.auto)) && !(o.wp_post_id > 0)) {
       try { await publishToWordpress(o, o._aff, o._link); } catch (e) { logEvent('site', 'falha ao publicar no site', { offerId: o.id, error: e.message }); }
     }
   }

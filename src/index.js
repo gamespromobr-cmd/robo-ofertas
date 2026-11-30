@@ -8,6 +8,7 @@ import { QueueWorker } from './publish.js';
 import { AutomationRunner } from './automations.js';
 import { MlHubRunner } from './mlhub.js';
 import { PhotoRunner } from './photos.js';
+import { SiteRunner } from './siteauto.js';
 import { cleanup } from './db.js';
 import { setAlertSender } from './alerts.js';
 
@@ -38,6 +39,11 @@ mirrorer = new Mirrorer({ sendToGroup: (jid, payload) => wa.sendToGroup(jid, pay
 setAlertSender(wa);
 recategorizeOld();
 backfillAmazonPhotos();
+if (!getConfig().migrations?.siteDaily) {
+  // Site passa a receber as "ofertas do dia" (cota por loja) em vez de toda oferta publicada nos grupos
+  const c = getConfig();
+  saveConfig({ ...c, wordpress: { ...c.wordpress, auto: false }, migrations: { ...(c.migrations || {}), siteDaily: true } });
+}
 if (!getConfig().migrations?.groupPhotosReset) {
   console.log('[feed] fotos de grupo apagadas:', resetGroupPhotos());
   saveConfig({ ...getConfig(), migrations: { ...(getConfig().migrations || {}), groupPhotosReset: true } });
@@ -51,6 +57,7 @@ new QueueWorker({ wa }).start();
 new AutomationRunner().start();
 new MlHubRunner().start();
 new PhotoRunner().start();
+new SiteRunner().start();
 setInterval(cleanup, 6 * 3600000).unref();
 
 process.on('unhandledRejection', (e) => console.error('[erro]', e));
