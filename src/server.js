@@ -1,4 +1,5 @@
 // Painel web e API. Login com senha; links curtos /r/ e página de oferta são públicos.
+import { mlApiStatus, saveApp, authUrl, handleCallback, mlApiPhoto } from './mlapi.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -274,12 +275,28 @@ export function createServer({ wa }) {
       defaultAutomation: DEFAULT_AUTOMATION, categories: CATEGORY_NAMES, queue: queueSummary(),
     };
   }));
-  r.get('/api/config', h(() => getConfig()));
+  // Sessões (cookies) e a API do ML não voltam inteiras para o navegador: a extensão atualiza o cookie no servidor
+  // e, sem isso, salvar qualquer tela do painel aberta antes regravaria o cookie velho (e a sessão "caía").
+  const KEEP = '__mantido__';
+  const masked = () => {
+    const cfg = structuredClone(getConfig());
+    for (const c of Object.values(cfg.credentials || {})) if (c && typeof c === 'object' && c.cookie) c.cookie = KEEP;
+    if (cfg.credentials?.mlApi) cfg.credentials.mlApi = { clientId: cfg.credentials.mlApi.clientId || '' };
+    return cfg;
+  };
+  r.get('/api/config', h(() => masked()));
   r.post('/api/config', h((req) => {
     const next = req.body;
+    const cur = getConfig();
+    next.credentials = next.credentials || {};
+    for (const [k, c] of Object.entries(next.credentials)) {
+      if (c && typeof c === 'object' && c.cookie === KEEP) c.cookie = cur.credentials?.[k]?.cookie || '';
+    }
+    next.credentials.mlApi = cur.credentials?.mlApi || {};
     next.mirrors = (next.mirrors || []).map((m) => ({ ...DEFAULT_MIRROR, ...m, id: m.id || crypto.randomUUID() }));
     next.lists = (next.lists || []).map((l) => ({ ...l, id: l.id || crypto.randomUUID() }));
-    return saveConfig(next);
+    saveConfig(next);
+    return masked();
   }));
 
   // WhatsApp
@@ -368,6 +385,20 @@ export function createServer({ wa }) {
   });
 
   r.get('/api/connections', h(() => conn));
+  // API oficial do Mercado Livre (fotos sem depender da sessão do navegador)
+  r.get('/api/mlapi', h(() => mlApiStatus()));
+  r.post('/api/mlapi', h((req) => saveApp(req.body || {})));
+  r.get('/api/mlapi/connect', (req, res) => { try { res.redirect(authUrl()); } catch (e) { res.status(400).send(e.message); } });
+  r.get('/api/mlapi/callback', async (req, res) => {
+    try {
+      await handleCallback({ code: String(req.query.code || ''), state: String(req.query.state || '') });
+      setTimeout(() => import('./photos.js').then((m) => m.fillMlPhotos(30)).catch(() => {}), 1000);
+      res.redirect((BASE || '') + '/#lojas');
+    } catch (e) {
+      res.status(400).type('text').send('Não deu para conectar a API do Mercado Livre: ' + e.message);
+    }
+  });
+  r.post('/api/mlapi/test', h(async (req) => mlApiPhoto(String(req.body.url || ''))));
   r.post('/api/connections/check', h(async () => checkAll(wa)));
   r.get('/api/site-daily', h(() => siteDailyStatus()));
   r.post('/api/site-daily/run', h(async () => ({ posted: await runSiteDaily() })));

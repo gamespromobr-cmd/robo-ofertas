@@ -3,6 +3,7 @@ import { getConfig } from './store.js';
 import { normalizeCookie, amazonShortUrl } from './links.js';
 import { fetchHubPage } from './mlhub.js';
 import { alert } from './alerts.js';
+import { mlApiStatus } from './mlapi.js';
 import { logEvent } from './db.js';
 
 export const conn = {}; // nome -> { ok, msg, at, since }
@@ -27,6 +28,8 @@ export async function checkAll(wa) {
     try { await fetchHubPage(mlCookie, 0); set('Mercado Livre', true, 'sessão ativa (meli.la e fotos funcionando)'); }
     catch (e) { set('Mercado Livre', false, e.message); }
   }
+  const api = mlApiStatus();
+  set('Fotos do ML (API)', api.connected ? !api.lastError : null, api.connected ? (api.lastError ? api.lastError : 'conectada: fotos do ML sem depender da sessão') : 'não configurada (Programas de Afiliado → API oficial)');
   // Amazon: a sessão consegue gerar link curto (link.amazon)?
   if (!c.amazon?.tag) set('Amazon', null, 'não configurado');
   else if (!c.amazon?.cookie) set('Amazon', null, 'sem sessão: links saem completos (com a sua tag)');

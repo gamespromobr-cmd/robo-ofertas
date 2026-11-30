@@ -292,3 +292,10 @@ test('encurtador desconhecido (amzlink.to) é aberto e vira link da Amazon com a
     assert.equal(r2.store, null);
   } finally { globalThis.fetch = old; }
 });
+
+test('códigos do ML no link (anúncio, catálogo, item dentro do catálogo)', async () => {
+  const { mlIds } = await import('../src/mlapi.js');
+  assert.deepEqual(mlIds('https://produto.mercadolivre.com.br/MLB-1234567890-_JM'), { item: 'MLB1234567890', product: null });
+  assert.deepEqual(mlIds('https://www.mercadolivre.com.br/p/MLB23422345'), { item: null, product: 'MLB23422345' });
+  assert.deepEqual(mlIds('https://www.mercadolivre.com.br/p/MLB23422345?pdp_filters=item_id%3AMLB5551234567'), { item: 'MLB5551234567', product: 'MLB23422345' });
+});

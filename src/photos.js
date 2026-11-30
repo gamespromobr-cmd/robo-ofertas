@@ -7,6 +7,7 @@ import { getConfig } from './store.js';
 import { normalizeCookie, UA } from './links.js';
 import { guardUrl, readLimited } from './netguard.js';
 import { alert } from './alerts.js';
+import { mlApiReady, mlApiPhoto } from './mlapi.js';
 
 const ML_HOST = /(^|\.)mercadoliv?re\.com\.br$|(^|\.)mercadolibre\.com$/i;
 let fails = 0;
@@ -19,7 +20,18 @@ function ogImage(html) {
 }
 
 // Só manda o cookie para o próprio Mercado Livre; redirecionamento para fora do ML para na hora
+// 1º API oficial do ML (não depende do navegador); 2º sessão da sua conta
 export async function mlPhoto(productUrl) {
+  if (mlApiReady()) {
+    try { return (await mlApiPhoto(productUrl)).image; } catch (e) {
+      mlPhotoState.lastApiError = e.message;
+      if (!normalizeCookie(getConfig().credentials.mercadolivre?.cookie)) throw e;
+    }
+  }
+  return mlPhotoCookie(productUrl);
+}
+
+async function mlPhotoCookie(productUrl) {
   const cookie = normalizeCookie(getConfig().credentials.mercadolivre?.cookie);
   if (!cookie) throw Object.assign(new Error('sem sessão do Mercado Livre'), { noSession: true });
   let current = productUrl;

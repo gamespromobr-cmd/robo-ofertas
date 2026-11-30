@@ -719,12 +719,33 @@ const CRED = {
   awin: { title: 'Awin', help: 'ID de publisher e token da API (Awin → Toolbox → API Credentials). As lojas aprovadas entram sozinhas.', fields: [['publisherId', 'ID de publisher'], ['token', 'Token da API', 'password'], ['overrides', 'Lojas extras (dominio.com.br=ID)', 'textarea']] },
   magalu: { title: 'Magalu', help: 'Nome da sua loja no Magazine Você.', fields: [['store', 'Nome da loja']] },
 };
-function pLojas() {
+async function pLojas() {
   const modes = S.cfg.linkModes || {};
-  return Object.entries(CRED).map(([k, c]) => `<div class="card"><h2>${c.title} ${S.state.configured.includes(k) ? '<span class="tag ok">configurada</span>' : '<span class="tag warn">não configurada</span>'}</h2>
+  return await mlApiCard() + Object.entries(CRED).map(([k, c]) => `<div class="card"><h2>${c.title} ${S.state.configured.includes(k) ? '<span class="tag ok">configurada</span>' : '<span class="tag warn">não configurada</span>'}</h2>
     <p class="muted">${c.help}</p>${c.fields.map(([f, l, t]) => `<label>${l}</label>${String(t).startsWith('select:') ? `<select data-k="${k}" data-f="${f}">${t.slice(7).split('|').map((o) => o.split('=')).map(([v, n]) => `<option value="${v}" ${((S.cfg.credentials[k][f] === 'longo' ? 'oficial' : S.cfg.credentials[k][f]) || (k === 'mercadolivre' ? 'oficial' : '')) === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : t === 'textarea' ? `<textarea data-k="${k}" data-f="${f}">${esc(S.cfg.credentials[k][f])}</textarea>` : `<input type="${t || 'text'}" data-k="${k}" data-f="${f}" value="${esc(S.cfg.credentials[k][f])}" autocomplete="off">`}`).join('')}
     ${k === 'amazon' ? '<p class="muted"><b>Link no grupo:</b> sempre direto para a Amazon (link.amazon com o cookie, ou o link da Amazon com a sua tag), sem página no meio.</p>' : ''}${k === 'mercadolivre' ? '<p class="muted"><b>Atenção:</b> a página oficial do programa de afiliados do ML lista "usar encurtador de links externos" no que <b>não</b> fazer. Passar pelo seu site é escolha sua, com esse risco.</p>' : ''}<label ${k === 'amazon' ? 'style="display:none"' : ''}>Link no grupo</label><select data-mode="${k}" ${k === 'amazon' ? 'style="display:none"' : ''}><option value="curto" ${(modes[k] || (['amazon', 'mercadolivre'].includes(k) ? 'direto' : 'curto')) === 'curto' ? 'selected' : ''}>Curto, pelo meu site (gamespromo.com.br/r/…)</option><option value="direto" ${(modes[k] || (['amazon', 'mercadolivre'].includes(k) ? 'direto' : 'curto')) === 'direto' ? 'selected' : ''}>${k === 'mercadolivre' ? 'Curto do próprio ML (meli.la), recomendado' : 'Direto da loja'}</option></select>
     <div class="btns"><button class="btn" onclick="saveCreds()">Salvar</button></div></div>`).join('');
+}
+// API oficial do Mercado Livre: fotos sem depender da sessão do navegador nem do grupo de origem
+async function mlApiCard() {
+  const st = await api('mlapi').catch(() => ({}));
+  const redirect = location.origin + location.pathname.replace(/\/$/, '') + '/api/mlapi/callback';
+  const tag = st.connected ? (st.lastError ? '<span class="tag bad">erro</span>' : '<span class="tag ok">conectada</span>') : st.configured ? '<span class="tag warn">falta autorizar</span>' : '<span class="tag warn">não configurada</span>';
+  return `<div class="card"><h2>Fotos do Mercado Livre pela API oficial ${tag}</h2>
+    <p class="muted">Com isso o robô pega a foto de <b>qualquer</b> oferta do ML pelo código do produto, de qualquer grupo, mesmo com a sessão do navegador caída e o seu PC desligado. Você autoriza uma vez e ele renova sozinho.</p>
+    <ol class="muted" style="padding-left:18px">
+      <li>Entre em <a href="https://developers.mercadolivre.com.br/devcenter" target="_blank" rel="noopener">developers.mercadolivre.com.br → Minhas aplicações</a> com a sua conta e clique em <b>Criar aplicação</b>.</li>
+      <li>Nome: Games Promo Robô. Em <b>URI de redirect</b> cole exatamente: <code>${esc(redirect)}</code></li>
+      <li>Permissões: marque só <b>Leitura</b> (read) e <b>Acesso offline</b> (offline_access). Não precisa de notificações.</li>
+      <li>Copie o <b>App ID</b> e a <b>Chave secreta</b> (Client Secret) para os campos abaixo, salve e clique em <b>Autorizar no Mercado Livre</b>.</li>
+    </ol>
+    <label>App ID (Client ID)</label><input id="mla-id" value="${esc(S.cfg.credentials.mlApi?.clientId || '')}" autocomplete="off">
+    <label>Chave secreta (Client Secret)</label><input id="mla-secret" type="password" placeholder="${st.configured ? 'já salva (deixe vazio para manter)' : ''}" autocomplete="off">
+    ${st.lastError ? `<p class="muted">Último erro: ${esc(st.lastError)}</p>` : ''}${st.lastOk ? `<p class="muted">Última foto pela API: ${ago(st.lastOk)}.</p>` : ''}
+    <div class="btns"><button class="btn sec" onclick="mlApiSave('${esc(redirect)}')">Salvar</button>${st.configured ? `<a class="btn" href="api/mlapi/connect">${st.connected ? 'Autorizar de novo' : 'Autorizar no Mercado Livre'}</a>` : ''}</div></div>`;
+}
+async function mlApiSave(redirectUri) {
+  await guard(async () => { await api('mlapi', { clientId: $('#mla-id').value.trim(), clientSecret: $('#mla-secret').value.trim(), redirectUri }); toast('Salvo ✔ Agora clique em Autorizar no Mercado Livre'); render(); });
 }
 async function saveCreds() {
   document.querySelectorAll('[data-k]').forEach((el) => { S.cfg.credentials[el.dataset.k][el.dataset.f] = el.value.trim(); });
