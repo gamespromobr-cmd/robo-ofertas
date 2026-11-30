@@ -106,3 +106,16 @@ test('Mercado Livre: link longo com a etiqueta do link de exemplo (não vence)',
     assert.equal(r.url, 'https://produto.mercadolivre.com.br/MLB-999-controle-_JM?matt_word=gamespromo&matt_tool=123456');
   } finally { globalThis.fetch = orig; }
 });
+
+test('oferta com link protegido ganha o link da loja da mesma oferta postada em outra fonte', () => {
+  const now = Date.now();
+  const ins = (title, price, url, status) => db.prepare(`INSERT INTO offers (created_at, updated_at, source, source_name, title, store, price, product_url, status)
+    VALUES (?, ?, 'grupo', 'G', ?, 'amazon', ?, ?, ?)`).run(now, now, title, price, url, status).lastInsertRowid;
+  const prot = ins('Console PlayStation 5 Slim Digital 1TB Edição Fortnite', 3499.9, null, 'sem_link');
+  const other = ins('Console PlayStation 5 Slim Digital 1TB - Edição Fortnite Cobalt Star', 3499, 'https://www.amazon.com.br/dp/B0TESTE123', 'ok');
+  const diffPrice = ins('Console PlayStation 5 Slim Digital 1TB Edição Fortnite', 2999, null, 'sem_link');
+  assert.equal(feed.crossMatch(other), 1);
+  const p = db.prepare('SELECT * FROM offers WHERE id = ?').get(prot);
+  assert.equal(p.product_url, 'https://www.amazon.com.br/dp/B0TESTE123');
+  assert.equal(db.prepare('SELECT status FROM offers WHERE id = ?').get(diffPrice).status, 'sem_link');
+});

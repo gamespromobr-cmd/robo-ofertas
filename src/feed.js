@@ -4,7 +4,7 @@ import path from 'node:path';
 import { db, IMAGES_DIR, logEvent } from './db.js';
 import { getConfig } from './store.js';
 import crypto from 'node:crypto';
-import { parseOfferText, parseCouponOnly, categorize, titleKey, CATEGORY_NAMES, splitMultiOffer, listItemTitle } from './parse.js';
+import { parseOfferText, parseCouponOnly, categorize, titleKey, CATEGORY_NAMES, splitMultiOffer, listItemTitle, titleSimilarity } from './parse.js';
 import {
   detectStore, expandUrl, isShortener, amazonAsin, mlItemId, shopeeIds, aliexpressId, awinDomains,
   configuredStores, isMlSocial, resolveMlSocial,
@@ -131,7 +131,50 @@ export async function resolveOffer(offerId) {
       fields.match_score ?? null, fields.image_url ?? null, fields.affiliate_url ?? null, Date.now(), offerId);
   if (productUrl) await fillStorePhoto(offerId);
   if (fields.image_url) dropGroupPhoto(offerId);
+  crossMatch(offerId);
   return db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
+}
+
+// ---------------- Mesma oferta em outra fonte ----------------
+// A mesma promoção costuma aparecer em vários grupos/canais. Se uma fonte usa link protegido (ex.: desconto.games)
+// e outra posta o link direto da loja, o robô junta as duas: a protegida ganha o link da loja.
+// Só compara texto e preço no banco: não abre página nenhuma.
+const MATCH_WINDOW = 48 * 3600000;
+function sameOffer(a, b) {
+  if (!a.title || !b.title || a.store !== b.store) return 0;
+  const sim = titleSimilarity(a.title, b.title);
+  const tokens = Math.min(...[a.title, b.title].map((t) => t.split(/\s+/).filter((w) => w.length > 1).length));
+  if (tokens < 3) return 0;
+  if (a.price && b.price) {
+    const diff = Math.abs(a.price - b.price) / Math.max(a.price, b.price);
+    return diff <= 0.05 && sim >= 0.7 ? sim : 0;
+  }
+  return sim >= 0.9 ? sim : 0;
+}
+export function crossMatch(offerId) {
+  const o = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
+  if (!o || !o.store) return 0;
+  const since = Date.now() - MATCH_WINDOW;
+  const configured = new Set(configuredStores(getConfig().credentials));
+  const apply = (target, source) => {
+    const status = configured.has(target.store) ? 'ok' : 'sem_afiliacao';
+    db.prepare(`UPDATE offers SET product_url=?, product_key=?, status=?, image_url=COALESCE(image_url, ?), affiliate_url=NULL,
+        resolve_note=?, updated_at=? WHERE id=? AND status='sem_link'`)
+      .run(source.product_url, source.product_key, status, source.image_url, `link da loja achado na mesma oferta de outra fonte (${source.source_name || 'outro grupo'})`, Date.now(), target.id);
+  };
+  if (o.status === 'sem_link') {
+    const cands = db.prepare("SELECT * FROM offers WHERE store = ? AND product_url IS NOT NULL AND created_at > ? AND id != ? ORDER BY created_at DESC LIMIT 300").all(o.store, since, o.id);
+    let best = null;
+    let score = 0;
+    for (const c of cands) { const s = sameOffer(o, c); if (s > score) { score = s; best = c; } }
+    if (best) { apply(o, best); return 1; }
+    return 0;
+  }
+  if (!o.product_url) return 0;
+  const waiting = db.prepare("SELECT * FROM offers WHERE store = ? AND status = 'sem_link' AND created_at > ? AND id != ? LIMIT 300").all(o.store, since, o.id);
+  let n = 0;
+  for (const w of waiting) if (sameOffer(w, o)) { apply(w, o); n++; }
+  return n;
 }
 
 // Achou a foto da loja (endereço da imagem, sem baixar): a cópia da foto do grupo não serve mais
@@ -326,4 +369,9 @@ export function backfillAmazonPhotos() {
     if (asin) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(`https://m.media-amazon.com/images/P/${asin}.01._SL500_.jpg`, r.id);
   }
   return rows.length;
+}
+
+export function crossMatchAll() {
+  const rows = db.prepare("SELECT id FROM offers WHERE status = 'sem_link' AND created_at > ?").all(Date.now() - MATCH_WINDOW);
+  return rows.reduce((n, r) => n + crossMatch(r.id), 0);
 }

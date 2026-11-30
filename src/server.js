@@ -8,7 +8,7 @@ import { getConfig, saveConfig, getHistory, getOffer } from './store.js';
 import { buildOffer, DEFAULT_MIRROR } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener } from './links.js';
 import { db, IMAGES_DIR } from './db.js';
-import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto } from './feed.js';
+import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto, crossMatch } from './feed.js';
 import { publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy } from './publish.js';
 import { listAutomations, saveAutomation, previewAutomation, DEFAULT_AUTOMATION } from './automations.js';
 import { fetchProductInfo, searchShopee } from './search.js';
@@ -201,6 +201,7 @@ export function createServer({ wa }) {
     db.prepare('UPDATE offers SET product_url=?, store=?, product_key=?, status=?, affiliate_url=NULL, resolve_note=?, updated_at=? WHERE id=?')
       .run(url, store, productKeyFor(store, url), status, 'link colado à mão', Date.now(), req.params.id);
     await fillStorePhoto(Number(req.params.id));
+    crossMatch(Number(req.params.id)); // o link colado vale também para a mesma oferta vinda de outros grupos
     return db.prepare('SELECT * FROM offers WHERE id = ?').get(req.params.id);
   }));
   r.post('/api/offer/:id/resolve', h(async (req) => resolveOffer(Number(req.params.id))));
