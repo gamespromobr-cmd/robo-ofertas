@@ -1,0 +1,84 @@
+// Fotos das ofertas pelo servidor (sem o seu PC).
+// Amazon: pelo código do produto (não precisa de nada).
+// Mercado Livre: abre a página do produto com a sessão da SUA conta (cookie colado em Programas de Afiliado
+// ou mandado pela extensão). Se o ML parar de aceitar, avisa no seu WhatsApp para você renovar a sessão.
+import { db, logEvent } from './db.js';
+import { getConfig } from './store.js';
+import { normalizeCookie, UA } from './links.js';
+import { guardUrl, readLimited } from './netguard.js';
+import { alert } from './alerts.js';
+
+const ML_HOST = /(^|\.)mercadoliv?re\.com\.br$|(^|\.)mercadolibre\.com$/i;
+let fails = 0;
+export const mlPhotoState = { lastOk: 0, lastFail: 0, lastError: '' };
+
+function ogImage(html) {
+  const m = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+  return m ? m[1].replace(/&amp;/g, '&') : null;
+}
+
+// Só manda o cookie para o próprio Mercado Livre; redirecionamento para fora do ML para na hora
+export async function mlPhoto(productUrl) {
+  const cookie = normalizeCookie(getConfig().credentials.mercadolivre?.cookie);
+  if (!cookie) throw Object.assign(new Error('sem sessão do Mercado Livre'), { noSession: true });
+  let current = productUrl;
+  for (let i = 0; i < 5; i++) {
+    const u = await guardUrl(current);
+    if (!ML_HOST.test(u.hostname)) throw new Error('o link saiu do Mercado Livre');
+    if (/\/gz\/account-verification|\/jms\/.*\/lgz\/login|registration/.test(u.pathname)) throw Object.assign(new Error('o ML pediu verificação/login'), { session: true });
+    const res = await fetch(current, {
+      redirect: 'manual',
+      headers: { cookie, 'user-agent': UA, 'accept-language': 'pt-BR,pt;q=0.9', accept: 'text/html' },
+      signal: AbortSignal.timeout(15000),
+    });
+    const loc = res.headers.get('location');
+    if (res.status >= 300 && res.status < 400 && loc) { current = new URL(loc, current).toString(); continue; }
+    if (res.status === 401 || res.status === 403) throw Object.assign(new Error(`o ML recusou (${res.status})`), { session: true });
+    const img = ogImage(await readLimited(res, 1_500_000));
+    if (!img) throw new Error('página sem foto');
+    // Versão grande da foto (o ML serve várias resoluções do mesmo arquivo)
+    return img.replace(/-[A-Z]\.(webp|jpg)$/i, '-O.$1');
+  }
+  throw new Error('redirecionamentos demais');
+}
+
+export async function fillMlPhotos(limit = 10) {
+  const rows = db.prepare(`SELECT id, product_url FROM offers WHERE store = 'mercadolivre' AND image_url IS NULL AND product_url IS NOT NULL
+      AND COALESCE(srv_photo_tries, 0) < 3 AND created_at > ? ORDER BY created_at DESC LIMIT ?`).all(Date.now() - 72 * 3600000, limit);
+  let ok = 0;
+  for (const r of rows) {
+    db.prepare('UPDATE offers SET srv_photo_tries = COALESCE(srv_photo_tries, 0) + 1 WHERE id = ?').run(r.id);
+    try {
+      const img = await mlPhoto(r.product_url);
+      db.prepare('UPDATE offers SET image_url = ? WHERE id = ? AND image_url IS NULL').run(img, r.id);
+      ok++;
+      fails = 0;
+      mlPhotoState.lastOk = Date.now();
+    } catch (e) {
+      if (e.noSession) break;
+      mlPhotoState.lastFail = Date.now();
+      mlPhotoState.lastError = e.message;
+      if (e.session) {
+        fails++;
+        // Volta a contagem: a oferta não teve culpa
+        db.prepare('UPDATE offers SET srv_photo_tries = srv_photo_tries - 1 WHERE id = ?').run(r.id);
+        if (fails >= 3) {
+          alert('ml', `Parei de conseguir pegar as fotos do Mercado Livre (${e.message}). Entre no Mercado Livre no Chrome e cole o cookie novo em Programas de Afiliado (ou ligue "manter a sessão" na extensão).`);
+          logEvent('fotos', 'fotos do ML pararam: sessão recusada', { error: e.message });
+        }
+        break;
+      }
+    }
+    await new Promise((res) => setTimeout(res, 1500 + Math.random() * 2000)); // ritmo calmo
+  }
+  return ok;
+}
+
+export class PhotoRunner {
+  start() {
+    const run = () => fillMlPhotos().catch((e) => console.error('[fotos]', e.message));
+    setTimeout(run, 30000);
+    setInterval(run, 5 * 60000).unref();
+  }
+}

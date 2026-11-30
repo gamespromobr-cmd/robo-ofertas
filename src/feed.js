@@ -260,6 +260,15 @@ export async function fillStorePhoto(offerId) {
     dropGroupPhoto(offerId);
     return;
   }
+  if (o.store === 'mercadolivre') {
+    try {
+      const { mlPhoto } = await import('./photos.js');
+      const img = await mlPhoto(o.product_url);
+      db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(img, offerId);
+      dropGroupPhoto(offerId);
+    } catch { /* sem sessão ou o ML recusou: o PhotoRunner tenta de novo e avisa se a sessão caiu */ }
+    return;
+  }
   try {
     const info = await fetchProductInfo(o.product_url);
     if (info?.image && /^https?:\/\//.test(info.image)) {

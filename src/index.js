@@ -7,6 +7,7 @@ import { ingestMessage, recategorizeOld, backfillAmazonPhotos, crossMatchAll, re
 import { QueueWorker } from './publish.js';
 import { AutomationRunner } from './automations.js';
 import { MlHubRunner } from './mlhub.js';
+import { PhotoRunner } from './photos.js';
 import { cleanup } from './db.js';
 import { setAlertSender } from './alerts.js';
 
@@ -49,6 +50,7 @@ wa.start().catch((e) => console.error('[wa] falha ao iniciar:', e));
 new QueueWorker({ wa }).start();
 new AutomationRunner().start();
 new MlHubRunner().start();
+new PhotoRunner().start();
 setInterval(cleanup, 6 * 3600000).unref();
 
 process.on('unhandledRejection', (e) => console.error('[erro]', e));

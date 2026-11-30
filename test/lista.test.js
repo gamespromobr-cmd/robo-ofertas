@@ -178,3 +178,23 @@ test('memória de links: link travado resolvido uma vez vale para os próximos',
   assert.equal(o.product_url, 'https://www.amazon.com.br/dp/B0MEMORIA1');
   assert.equal(o.status, 'ok');
 });
+
+test('foto do ML pela sessão: pega a foto grande e reconhece quando a sessão caiu', async () => {
+  const { mlPhoto } = await import('../src/photos.js');
+  saveConfig({ ...getConfig(), credentials: { ...getConfig().credentials, mercadolivre: { ...getConfig().credentials.mercadolivre, cookie: 'ssid=abc; orguseridp=1' } } });
+  const orig = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (u, o) => {
+    seen.push([String(u), o?.headers?.cookie]);
+    if (String(u).includes('MLB111')) return new Response('<meta property="og:image" content="https://http2.mlstatic.com/D_NQ_NP_123-MLA1_012026-F.webp">', { status: 200 });
+    if (String(u).includes('MLB222')) return new Response('', { status: 302, headers: { location: 'https://www.mercadolivre.com.br/gz/account-verification?go=x' } });
+    if (String(u).includes('MLB333')) return new Response('', { status: 302, headers: { location: 'https://outro-site.com/x' } });
+    throw new Error('inesperado');
+  };
+  try {
+    assert.equal(await mlPhoto('https://www.mercadolivre.com.br/x/p/MLB111'), 'https://http2.mlstatic.com/D_NQ_NP_123-MLA1_012026-O.webp');
+    await assert.rejects(mlPhoto('https://www.mercadolivre.com.br/x/p/MLB222'), (e) => e.session === true);
+    await assert.rejects(mlPhoto('https://www.mercadolivre.com.br/x/p/MLB333'), /saiu do Mercado Livre/);
+    assert.ok(seen.every(([u]) => /mercadolivre\.com\.br/.test(u)), 'cookie só vai para o ML');
+  } finally { globalThis.fetch = orig; }
+});

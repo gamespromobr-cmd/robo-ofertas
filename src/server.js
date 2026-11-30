@@ -20,6 +20,7 @@ import { renderCoupon } from './publish.js';
 import { vitrineRouter } from './vitrine.js';
 import { makeZip } from './zip.js';
 import { syncMlHub } from './mlhub.js';
+import { mlPhotoState } from './photos.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -289,6 +290,9 @@ export function createServer({ wa }) {
     pending: db.prepare("SELECT COUNT(*) n FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries,0) < 2").get(Date.now() - Number(getConfig().extQueueHours || 12) * 3600000).n,
     memory: db.prepare('SELECT COUNT(*) n FROM resolved_links').get().n,
     blocked: blockedHosts(),
+    mlPhoto: mlPhotoState,
+    mlSession: !!getConfig().credentials.mercadolivre?.cookie,
+    alertPhone: !!getConfig().alerts?.phone,
   })));
   r.get('/api/ext-download', (req, res) => {
     const cfg = getConfig();

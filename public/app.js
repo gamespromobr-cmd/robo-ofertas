@@ -852,6 +852,9 @@ async function pFerramentas() {
     <div class="btns"><a class="btn" href="api/ext-download">Baixar extensão 2.0 (já configurada)</a></div>
     <p class="muted">Já tinha a 1.0? Baixe de novo, substitua a pasta e clique em ↻ (recarregar) em chrome://extensions.</p>
     <p class="muted">O arquivo traz a chave da extensão para falar com o seu robô: não compartilhe.</p></div>
+   <div class="card"><h2>Fotos do Mercado Livre pelo servidor ${!ext.mlSession ? '<span class="tag warn">sem sessão</span>' : ext.mlPhoto.lastOk && ext.mlPhoto.lastOk >= ext.mlPhoto.lastFail ? '<span class="tag ok">funcionando</span>' : ext.mlPhoto.lastFail ? '<span class="tag bad">parou</span>' : '<span class="tag info">aguardando</span>'}</h2>
+    <p class="muted">O servidor abre a página do produto com a sessão da sua conta do ML (o cookie em Programas de Afiliado) e pega a foto, mesmo com o seu PC desligado. A cada 5 minutos ele completa as ofertas do ML sem foto. Se o ML parar de aceitar a sessão, você recebe um aviso no WhatsApp ${ext.alertPhone ? '' : '<b>(cadastre o seu número em Configurações → Preferências para receber)</b>'}.</p>
+    ${ext.mlPhoto.lastOk ? `<p class="muted">Última foto: ${ago(ext.mlPhoto.lastOk)}.</p>` : ''}${ext.mlPhoto.lastFail && ext.mlPhoto.lastFail > ext.mlPhoto.lastOk ? `<p class="muted">Último erro (${ago(ext.mlPhoto.lastFail)}): ${esc(ext.mlPhoto.lastError)}</p>` : ''}</div>
    <div class="card"><h2>Converter links</h2><textarea id="cv" placeholder="Cole um ou vários links"></textarea><div class="btns"><button class="btn" onclick="convert()">Converter</button></div><div id="cv-res"></div></div>
    <div class="card"><h2>Registro de eventos</h2>${log.length ? `<table>${log.map((l) => `<tr><td>${dt(l.at)}</td><td>${esc(l.kind)}</td><td>${esc(l.message)}</td></tr>`).join('')}</table>` : '<p class="muted">Nada registrado.</p>'}</div>`;
 }
