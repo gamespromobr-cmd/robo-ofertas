@@ -7,7 +7,7 @@ import {
 } from './text.js';
 import { convertLink, awinDomains, detectStore, isShortener, amazonAsin } from './links.js';
 import { amazonImage } from './feed.js';
-import { renderArt } from './art.js';
+import { renderArt, renderCollage } from './art.js';
 import { fetchProductInfo } from './search.js';
 import { publicLink } from './publish.js';
 
@@ -114,8 +114,8 @@ function firstTitle(t) {
 }
 
 // Foto da loja para a oferta espelhada (nunca a arte do grupo de origem)
-async function storePhoto(built) {
-  const first = built.links?.[0];
+async function storePhoto(built, idx = 0) {
+  const first = built.links?.[idx];
   if (!first) return null;
   const url = first.final || first.from;
   let imgUrl = null;
@@ -220,7 +220,20 @@ export class Mirrorer {
     // Sem a foto do grupo: foto da loja (Amazon pelo código do produto, ML pela sua sessão), no seu template
     if (!media && m.media !== 'text' && m.storePhoto !== false && built.links?.length) {
       try {
-        const imgUrl = await storePhoto(built);
+        // Vários produtos na mesma mensagem (cores, lista): monta uma colagem com as fotos de cada um,
+        // embaixo do seu cabeçalho. A mesma foto repetida entra uma vez só.
+        const fotos = [];
+        if (built.links.length > 1) {
+          for (let i = 0; i < built.links.length && fotos.length < 6; i++) {
+            const u = await storePhoto(built, i);
+            if (u && !fotos.includes(u)) fotos.push(u);
+          }
+        }
+        if (fotos.length > 1) {
+          const buf = await renderCollage(fotos.map((u, i) => ({ id: 'esp' + i, image_url: u })), { format: 'whatsapp' });
+          if (buf?.length > 3000) media = { type: 'image', buffer: buf };
+        }
+        const imgUrl = media ? null : fotos[0] || await storePhoto(built);
         if (imgUrl) {
           let buf = null;
           if (imgCfg.mode === 'arte') {
