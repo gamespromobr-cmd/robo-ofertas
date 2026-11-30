@@ -324,6 +324,11 @@ export function createServer({ wa }) {
   // Colar o link do produto numa oferta "sem link"
   r.post('/api/offer/:id/link', h(async (req) => setOfferLink(Number(req.params.id), req.body.url, req.body.image, 'link colado à mão')));
   r.post('/api/offer/:id/resolve', h(async (req) => resolveOffer(Number(req.params.id))));
+  r.post('/api/offer/:id/coupon', h((req) => {
+    const code = String(req.body.code || '').trim().slice(0, 80) || null;
+    db.prepare('UPDATE offers SET coupon = ?, updated_at = ? WHERE id = ?').run(code, Date.now(), req.params.id);
+    return { ok: true };
+  }));
   r.post('/api/offer/:id/ignore', h((req) => {
     db.prepare("UPDATE offers SET status='ignorada' WHERE id=?").run(req.params.id);
     return { ok: true };

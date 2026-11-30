@@ -421,7 +421,11 @@ export function listFeed(q = {}) {
   const offset = Number(q.offset || 0);
   const rows = db.prepare(`SELECT * FROM offers WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, limit, offset);
   const total = db.prepare(`SELECT COUNT(*) n FROM offers WHERE ${where.join(' AND ')}`).get(...args).n;
-  return { total, rows: rows.map((r) => ({ ...r, history: priceHistory(r.product_key, 60).slice(-20) })) };
+  // Cupons da loja que chegaram nos grupos (últimas 48h, ativos) e que podem valer para a oferta
+  const cps = db.prepare(`SELECT store, code, discount, min_value, max_discount FROM coupons WHERE active = 1 AND created_at > ?
+      AND (valid_until IS NULL OR valid_until > ?) ORDER BY created_at DESC LIMIT 200`).all(Date.now() - 48 * 3600000, Date.now());
+  const sugg = (r) => (r.coupon ? [] : cps.filter((c) => c.store && c.store === r.store && (!c.min_value || !r.price || r.price >= Number(String(c.min_value).replace(/[^\d,]/g, '').replace(',', '.')) || 0)).slice(0, 3));
+  return { total, rows: rows.map((r) => ({ ...r, history: priceHistory(r.product_key, 60).slice(-20), storeCoupons: sugg(r) })) };
 }
 
 // Reclassifica ofertas com categorias que não existem mais (ex.: depois de trocar a lista)

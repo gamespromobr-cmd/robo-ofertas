@@ -53,7 +53,7 @@ test('lista no Feed vira várias ofertas ligadas', async () => {
   const rows = db.prepare('SELECT * FROM offers WHERE bundle_key IS NOT NULL ORDER BY id').all();
   assert.equal(rows.length, 4);
   assert.equal(new Set(rows.map((r) => r.bundle_key)).size, 1);
-  assert.equal(rows[3].coupon, 'RELAMP2');
+  assert.equal(rows[3].coupon, 'RELAMP2 ou BLACKAE9 ou AFFBF08');
   assert.equal(rows[0].price, 3999.9);
 });
 
@@ -255,4 +255,10 @@ test('ML: link do grupo sai curto mesmo vindo da vitrine com rastreios (sem sess
     const r = await convertMercadoLivre('https://www.mercadolivre.com.br/jogo-silent-hill-townfall-day-one-edition-ps5-midia-fisica/p/MLB2113853550?matt_word=odudao&matt_tool=50236183#polycard_client=recommendations_home_affiliate-profile&wid=MLB7701382294&sid=recommendations', { sampleLink: 'https://meli.la/EX2' });
     assert.equal(r.url, 'https://www.mercadolivre.com.br/p/MLB2113853550?matt_word=odudao&matt_tool=50236183');
   } finally { globalThis.fetch = orig; }
+});
+
+test('lê vários cupons na mesma linha', async () => {
+  const { parseOfferText } = await import('../src/parse.js');
+  assert.equal(parseOfferText('PS5 Digital\n👉 https://s.click.aliexpress.com/e/_x\n🏷 Cupom: RELAMP2 ou BLACKAE9 ou AFFBF08\nR$ 3.999,00').coupon, 'RELAMP2 ou BLACKAE9 ou AFFBF08');
+  assert.equal(parseOfferText('Silent Hill (Mercado Livre)\n👉 https://desconto.games/u9qL6gc\n🏷️ Cupom: MELIHAZ\nR$ 219,97 no Pix').coupon, 'MELIHAZ');
 });

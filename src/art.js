@@ -68,12 +68,41 @@ function drawContain(ctx, img, x, y, w, h, maxScale = Infinity) {
   ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
 }
 
+// Corta a borda branca/transparente em volta do produto (as fotos das lojas vêm com muita sobra branca)
+function trimWhite(img) {
+  try {
+    const w = img.width;
+    const h = img.height;
+    const c = createCanvas(w, h);
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y += 2) {
+      for (let x = 0; x < w; x += 2) {
+        const i = (y * w + x) * 4;
+        const blank = d[i + 3] < 20 || (d[i] > 238 && d[i + 1] > 238 && d[i + 2] > 238);
+        if (!blank) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      }
+    }
+    if (x1 < 0) return img;
+    const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.03);
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+    const cw = x1 - x0 + 1;
+    const ch = y1 - y0 + 1;
+    if (cw * ch > w * h * 0.9) return img; // já ocupa quase tudo
+    const out = createCanvas(cw, ch);
+    out.getContext('2d').drawImage(c, x0, y0, cw, ch, 0, 0, cw, ch);
+    return out;
+  } catch { return img; }
+}
+
 async function productImage(offer) {
   try {
-    if (offer.image_path) return await loadImage(fs.readFileSync(path.join(IMAGES_DIR, offer.image_path)));
+    if (offer.image_path) return trimWhite(await loadImage(fs.readFileSync(path.join(IMAGES_DIR, offer.image_path))));
     if (offer.image_url) {
       const r = await safeFetch(offer.image_url, { signal: AbortSignal.timeout(15000) });
-      if (r.ok) return await loadImage(Buffer.from(await r.arrayBuffer()));
+      if (r.ok) return trimWhite(await loadImage(Buffer.from(await r.arrayBuffer())));
     }
   } catch { /* sem foto */ }
   return null;
@@ -302,25 +331,25 @@ export async function defaultHeader(preset = 'padrao') {
   ctx.fill();
   try {
     const QR = (await import('qrcode')).default;
-    const qr = await loadImage(await QR.toBuffer(link, { margin: 0, width: 150, errorCorrectionLevel: 'M' }));
-    ctx.drawImage(qr, boxX + 18, 52, 150, 150);
+    const qr = await loadImage(await QR.toBuffer(link, { margin: 0, width: 140, errorCorrectionLevel: 'M' }));
+    ctx.drawImage(qr, boxX + 16, 56, 140, 140);
   } catch { /* sem QR */ }
   ctx.fillStyle = '#0B1220';
   ctx.font = '22px "Poppins Bold"';
   ctx.textBaseline = 'middle';
   const short = link.replace(/^https?:\/\/(www\.)?/, '');
   const [host, ...rest] = short.split('/');
-  ctx.fillText('Entre no', boxX + 182, 82);
-  ctx.fillText('grupo', boxX + 182, 110);
+  ctx.fillText('Entre no', boxX + 170, 82);
+  ctx.fillText('grupo', boxX + 170, 110);
   ctx.fillStyle = '#0E7490';
-  const room = boxW - 182 - 12;
+  const room = boxW - 170 - 14;
   let fs2 = 18;
-  for (; fs2 > 11; fs2--) {
+  for (; fs2 > 9; fs2--) {
     ctx.font = `${fs2}px "Poppins SemiBold"`;
     if (ctx.measureText(host).width <= room) break;
   }
-  ctx.fillText(host, boxX + 182, 150);
-  if (rest.length) ctx.fillText('/' + rest.join('/'), boxX + 182, 174);
+  ctx.fillText(host, boxX + 170, 150);
+  if (rest.length) ctx.fillText('/' + rest.join('/'), boxX + 170, 174);
   // Título (centro)
   const title = HEADER_PRESETS[preset]?.title || 'OFERTAS';
   const cx = 44 + lw + 26;
@@ -381,7 +410,7 @@ async function renderHeaderPhoto(offer, { format = 'whatsapp' } = {}) {
   ctx.drawImage(header, 0, 0, W, hh);
   const img = await productImage(offer);
   const photoBottom = ig ? 1340 : H - 50;
-  if (img) drawContain(ctx, img, 110, hh + 60, W - 220, photoBottom - hh - 90, 2);
+  if (img) drawContain(ctx, img, 60, hh + 40, W - 120, photoBottom - hh - 60, 3);
   if (ig) {
     let y = 1390;
     ctx.fillStyle = '#0B1220';

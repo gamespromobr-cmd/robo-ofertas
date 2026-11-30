@@ -65,6 +65,12 @@ export function parseOfferText(text) {
     text.match(/cupo(?:m|ns)\s*(?:de desconto)?\s*[:\-–]?\s*\*?([A-Z0-9][A-Z0-9_-]{3,24})\*?/i) ||
     text.match(/use\s+(?:o\s+)?(?:c[oó]digo|cupom)\s*:?\s*\*?([A-Z0-9][A-Z0-9_-]{3,24})/i);
   let coupon = couponMatch ? couponMatch[1] : null;
+  // Vários cupons na mesma linha: "Cupom: RELAMP2 ou BLACKAE9 ou AFFBF08"
+  if (coupon) {
+    const tail = text.slice(text.indexOf(coupon) + coupon.length).split('\n')[0];
+    const more = [...tail.matchAll(/\s+(?:ou|\/|,)\s+\*?([A-Z0-9][A-Z0-9_-]{3,24})\*?/g)].map((m) => m[1]).filter((c) => /[A-Z]/.test(c));
+    if (more.length) coupon = [coupon, ...more].slice(0, 4).join(' ou ');
+  }
   if (coupon && !/[A-Z]/.test(coupon)) coupon = null; // evita pegar números soltos
   if (coupon && /^(de|do|da|desconto|abaixo|aplicado|no|na)$/i.test(coupon)) coupon = null;
 

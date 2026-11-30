@@ -221,7 +221,9 @@ function offerCard(o, { selectable = true, isNew = false } = {}) {
     <div class="price">${o.price ? brl(o.price) : '<span class="muted">sem preço</span>'}</div>
     ${o.old_price && o.old_price > o.price ? `<div class="eco">economia de ${brl(o.old_price - o.price)}</div>` : ''}
     ${o.installments ? `<div class="muted">${esc(o.installments)}</div>` : ''}
-    ${o.coupon ? `<div><span class="cpn">🎟️ ${esc(o.coupon)}</span></div>` : ''}
+    ${o.coupon ? `<div><span class="cpn">🎟️ ${esc(o.coupon)}</span> <a href="#" class="muted" onclick="editCoupon(${o.id},'${esc(o.coupon)}');return false">editar</a></div>`
+      : (o.storeCoupons || []).length ? `<div class="note">💡 Cupom da loja que pode valer: ${o.storeCoupons.map((c) => `<a href="#" onclick="useCoupon(${o.id},'${esc(c.code)}');return false" title="${esc([c.discount, c.min_value ? 'mín. ' + c.min_value : ''].filter(Boolean).join(' · '))}"><b>${esc(c.code)}</b></a>`).join(' · ')} <span class="muted">(clique para usar)</span></div>`
+      : `<div><a href="#" class="muted" onclick="editCoupon(${o.id},'');return false">+ cupom</a></div>`}
     <div class="hist">${sparkline(o.history)}</div>
     ${o.bundle_key ? `<div class="note">📋 veio de uma lista · <a href="#" onclick="selBundle('${o.bundle_key}');return false">selecionar a lista toda</a></div>` : ''}
     <div class="note">${esc(o.source_name || '')}${o.resolve_note ? ' · ' + esc(o.resolve_note) : ''}</div>
@@ -229,9 +231,21 @@ function offerCard(o, { selectable = true, isNew = false } = {}) {
    <div class="acts">
     ${o.product_url ? `<a class="btn ghost sm" href="${esc(o.product_url)}" target="_blank" rel="noopener">Abrir na loja</a>` : ''}
     ${o.status === 'ok' ? `<button class="btn sm" onclick="openPublish([${o.id}])">Publicar</button>`
-      : o.status === 'sem_link' || o.status === 'erro' ? `${JSON.parse(o.original_url || '[]').length ? `<button class="btn sm" title="Abre o link do grupo no seu navegador; na página do produto, use o favorito Mandar pro robô" onclick="openOriginal(${o.id})">↗ Abrir link do grupo</button>` : ''}<a class="btn ghost sm" href="${esc(storeSearchUrl(o))}" target="_blank" rel="noopener" title="Procurar o produto na loja">🔎</a><button class="btn ghost sm" onclick="pasteLink(${o.id})">Colar</button>` : ''}
+      : o.status === 'sem_link' || o.status === 'erro' ? `<button class="btn sm" title="Tenta de novo pelo servidor (memória de links, outras fontes, redirecionamentos); se não der, abre no seu navegador" onclick="resolveNow(${o.id},this)">🔓 Resolver</button>${JSON.parse(o.original_url || '[]').length ? `<button class="btn ghost sm" title="Abre o link do grupo no seu navegador" onclick="openOriginal(${o.id})">↗</button>` : ''}<a class="btn ghost sm" href="${esc(storeSearchUrl(o))}" target="_blank" rel="noopener" title="Procurar o produto na loja">🔎</a><button class="btn ghost sm" onclick="pasteLink(${o.id})">Colar</button>` : ''}
     <button class="btn ghost sm" title="Ignorar" onclick="ignoreOffer(${o.id})">✕</button>
    </div></div>`;
+}
+async function useCoupon(id, code) { await guard(async () => { await api(`offer/${id}/coupon`, { code }); toast(`Cupom ${code} na oferta ✔`); loadFeedGrid(); }); }
+function editCoupon(id, cur) { const code = prompt('Cupom desta oferta (deixe vazio para tirar):', cur || ''); if (code === null) return; useCoupon(id, code.trim().toUpperCase()); }
+async function resolveNow(id, btn) {
+  btn.disabled = true; btn.textContent = 'Resolvendo…';
+  await guard(async () => {
+    const o = await api(`offer/${id}/resolve`, {});
+    if (o.status === 'ok' || o.status === 'sem_afiliacao') { toast('Link resolvido ✔'); return loadFeedGrid(); }
+    toast('O servidor não conseguiu abrir esse link (protegido contra robôs). Abrindo no seu navegador: com a extensão instalada, ele volta resolvido sozinho.', true);
+    openOriginal(id);
+  });
+  btn.disabled = false; btn.textContent = '🔓 Resolver';
 }
 function selBundle(key) { (S.feedRows || []).filter((o) => o.bundle_key === key && o.status === 'ok').forEach((o) => { feedSel.add(o.id); const c = document.querySelector(`#of-${o.id} .ck`); if (c) c.checked = true; $(`#of-${o.id}`)?.classList.add('sel'); }); renderBulk(); toast('Itens da lista com link selecionados. Use "Publicar selecionadas" → Juntar numa lista.'); }
 function toggleSel(id, on) { on ? feedSel.add(id) : feedSel.delete(id); $(`#of-${id}`)?.classList.toggle('sel', on); renderBulk(); }
