@@ -299,3 +299,15 @@ test('códigos do ML no link (anúncio, catálogo, item dentro do catálogo)', a
   assert.deepEqual(mlIds('https://www.mercadolivre.com.br/p/MLB23422345'), { item: null, product: 'MLB23422345' });
   assert.deepEqual(mlIds('https://www.mercadolivre.com.br/p/MLB23422345?pdp_filters=item_id%3AMLB5551234567'), { item: 'MLB5551234567', product: 'MLB23422345' });
 });
+
+test('PIX e parcelas: lê da mensagem e escreve na oferta publicada', async () => {
+  const { parseOfferText } = await import('../src/parse.js');
+  const { renderTemplate } = await import('../src/publish.js');
+  const p = parseOfferText('*Bundle Nintendo Switch 2 + EA Sports FC 27 - (Amazon)*\n\n👉 https://amzn.to/x\nR$ 3.719,91 no PIX\nou em até 12x de R$ 333,38 sem juros');
+  assert.equal(p.pix, true);
+  assert.equal(p.installments, 'em até 12x de R$ 333,38 sem juros');
+  const txt = renderTemplate('*{produto}* ({loja})\n\n🔥 *Por {preco}* {desconto_txt}\n\n👉 {link}', { title: 'Bundle', store: 'amazon', price: 3719.91, pix: 1, installments: p.installments }, 'https://link.amazon/x');
+  assert.match(txt, /Por R\$\s?3\.719,91 no PIX/);
+  assert.match(txt, /💳 ou em até 12x de R\$ 333,38 sem juros/);
+  assert.equal(parseOfferText('Mouse X\nR$ 99,90\nhttps://amzn.to/y').pix, false);
+});

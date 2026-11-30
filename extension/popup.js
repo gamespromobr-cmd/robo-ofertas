@@ -30,6 +30,8 @@ function showCap(r) {
   $('#cTitle').value = r.title || '';
   $('#cPrice').value = r.price ? String(r.price).replace('.', ',') : '';
   $('#cOld').value = r.oldPrice ? String(r.oldPrice).replace('.', ',') : '';
+  $('#cInst').value = r.installments || '';
+  $('#cPix').checked = !!r.pix;
   $('#capMsg').textContent = r.price ? 'Confira e envie.' : 'Não achei o preço: digite antes de enviar.';
 }
 $('#capTab').onclick = async () => {
@@ -46,7 +48,7 @@ $('#capGo').onclick = () => {
 $('#capUrl').onkeydown = (e) => { if (e.key === 'Enter') $('#capGo').click(); };
 $('#cSend').onclick = () => {
   if (!cap) return;
-  const offer = { ...cap, title: $('#cTitle').value.trim(), price: num($('#cPrice').value), oldPrice: num($('#cOld').value), coupon: $('#cCoupon').value.trim() };
+  const offer = { ...cap, title: $('#cTitle').value.trim(), price: num($('#cPrice').value), oldPrice: num($('#cOld').value), coupon: $('#cCoupon').value.trim(), installments: $('#cInst').value.trim(), pix: $('#cPix').checked };
   if (!offer.price) { $('#capMsg').textContent = 'Digite o preço.'; return; }
   $('#cSend').disabled = true;
   chrome.runtime.sendMessage({ type: 'send', offer }, (r) => {

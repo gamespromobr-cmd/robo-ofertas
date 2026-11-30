@@ -213,6 +213,16 @@ export function sameOffer(a, b) {
   }
   return sim + timeBonus >= 0.9 ? sim : 0;
 }
+// Mesma oferta vinda de duas fontes: uma completa a outra (parcelas, PIX, cupom, preço antigo, frete)
+function mergeDetails(a, b) {
+  const fill = db.prepare(`UPDATE offers SET installments = COALESCE(installments, ?), pix = MAX(COALESCE(pix, 0), ?), coupon = COALESCE(coupon, ?),
+      old_price = COALESCE(old_price, ?), free_shipping = MAX(COALESCE(free_shipping, 0), ?) WHERE id = ?`);
+  const samePrice = a.price && b.price && Math.abs(a.price - b.price) < 0.02;
+  for (const [t, s] of [[a, b], [b, a]]) {
+    fill.run(s.installments || null, samePrice && s.pix ? 1 : 0, s.coupon || null, s.old_price && s.old_price > (t.price || 0) ? s.old_price : null, s.free_shipping ? 1 : 0, t.id);
+  }
+}
+
 export function crossMatch(offerId) {
   const o = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
   if (!o || !o.store) return 0;
@@ -223,6 +233,7 @@ export function crossMatch(offerId) {
     db.prepare(`UPDATE offers SET product_url=?, product_key=?, status=?, image_url=COALESCE(image_url, ?), affiliate_url=NULL,
         resolve_note=?, updated_at=? WHERE id=? AND status='sem_link'`)
       .run(source.product_url, source.product_key, status, source.image_url, `link da loja achado na mesma oferta de outra fonte (${source.source_name || 'outro grupo'})`, Date.now(), target.id);
+    mergeDetails(target, source);
   };
   if (o.status === 'sem_link') {
     const cands = db.prepare("SELECT * FROM offers WHERE store = ? AND product_url IS NOT NULL AND created_at > ? AND id != ? ORDER BY created_at DESC LIMIT 300").all(o.store, since, o.id);
@@ -364,10 +375,10 @@ function insertGroupOffer({ source, sourceName, text, p, bundle = null, label = 
   if (dup) return { id: dup.id, created: false };
   const now = Date.now();
   const info = db.prepare(`INSERT INTO offers (created_at, updated_at, source, source_jid, source_name, raw_text, title, store, category, is_games,
-      price, old_price, discount, coupon, installments, free_shipping, original_url, status, dedupe_key, bundle_key, list_label)
-      VALUES (?, ?, 'grupo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?, ?, ?)`)
+      price, old_price, discount, coupon, installments, free_shipping, original_url, status, dedupe_key, bundle_key, list_label, pix)
+      VALUES (?, ?, 'grupo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?, ?, ?, ?)`)
     .run(now, now, source, sourceName, text, p.title, p.store, category, isGames ? 1 : 0, p.price ?? null, p.oldPrice ?? null,
-      p.discount ?? null, p.coupon, p.installments, p.freeShipping ? 1 : 0, JSON.stringify((p.urls || []).map((u) => u.url)), dedupe, bundle, label);
+      p.discount ?? null, p.coupon, p.installments, p.freeShipping ? 1 : 0, JSON.stringify((p.urls || []).map((u) => u.url)), dedupe, bundle, label, p.pix ? 1 : 0);
   const id = Number(info.lastInsertRowid);
   resolving.push(id);
   pump();
@@ -380,12 +391,12 @@ export function addOffer(o) {
   const { category, isGames } = categorize(o.title || '');
   const key = o.productKey || productKeyFor(o.store, o.productUrl) || titleKey(o.store, o.title);
   const info = db.prepare(`INSERT INTO offers (created_at, updated_at, source, source_name, title, store, category, is_games, price, old_price,
-      discount, coupon, installments, free_shipping, image_url, image_path, product_url, product_key, affiliate_url, status, dedupe_key, raw_text)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      discount, coupon, installments, free_shipping, image_url, image_path, product_url, product_key, affiliate_url, status, dedupe_key, raw_text, pix)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(now, now, o.source || 'manual', o.sourceName || null, o.title, o.store, o.category || category, isGames ? 1 : 0,
       o.price ?? null, o.oldPrice ?? null, o.discount ?? (o.oldPrice && o.price ? Math.round((1 - o.price / o.oldPrice) * 100) : null),
       o.coupon || null, o.installments || null, o.freeShipping ? 1 : 0, o.image || null, o.imagePath || null, o.productUrl || null, key,
-      o.affiliateUrl || null, o.status || 'ok', `${key}|${o.price ?? ''}`, o.rawText || null);
+      o.affiliateUrl || null, o.status || 'ok', `${key}|${o.price ?? ''}`, o.rawText || null, o.pix ? 1 : 0);
   recordPrice(key, o.price);
   const { badge, drop } = computeBadge(key, o.price);
   db.prepare('UPDATE offers SET badge=?, badge_drop=? WHERE id=?').run(badge, drop, info.lastInsertRowid);

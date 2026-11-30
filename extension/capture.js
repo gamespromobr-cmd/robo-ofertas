@@ -49,5 +49,17 @@ export function readOfferFromPage() {
   title = title || meta('og:title') || document.title;
   image = image || meta('og:image');
   price = price || num(meta('product:price:amount'));
-  return { url: location.href, title: String(title || '').trim().slice(0, 300), price, oldPrice: oldPrice && price && oldPrice > price ? oldPrice : null, image };
+  // Parcelas e PIX: primeiro na área do preço de cada loja, depois no começo da página
+  const area = [
+    '#corePrice_feature_div', '#corePriceDisplay_desktop_feature_div', '#installmentCalculator_feature_div', '#best-offer-string-cc', '#apex_desktop',
+    '.ui-pdp-price', '.ui-pdp-price__subtitles', '.ui-pdp-payment', '#pricing_price_subtitle',
+  ].map((s) => txt(s)).join(' ');
+  const body = (document.body?.innerText || '').slice(0, 20000).replace(/\s+/g, ' ');
+  const instRe = /(?:em\s+até|até|em)\s*(\d{1,2})\s*x\s*(?:de\s*)?(R\$\s?[\d.]+(?:,\d{2})?)\s*(sem juros|s\/\s?juros|com juros)?/i;
+  const im = area.match(instRe) || body.match(instRe);
+  let installments = '';
+  if (im && Number(im[1]) > 1) installments = `em até ${Number(im[1])}x de ${im[2].replace(/R\$\s?/, 'R$ ')}${im[3] ? (/com/i.test(im[3]) ? ' com juros' : ' sem juros') : ''}`;
+  const pixRe = /R\$\s?[\d.,]+\s*(?:à vista\s*)?(?:no|via|pelo|com)\s*pix\b/i;
+  const pix = pixRe.test(area) || pixRe.test(body.slice(0, 6000));
+  return { url: location.href, title: String(title || '').trim().slice(0, 300), price, oldPrice: oldPrice && price && oldPrice > price ? oldPrice : null, image, installments, pix };
 }

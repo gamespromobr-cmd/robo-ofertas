@@ -37,6 +37,21 @@ const stripEmoji = (s) => s.replace(EMOJI_RE, '').replace(/\s+/g, ' ').trim();
 
 const NOISE_LINE = /^(\s*(r\$|de:?\s*r\$|por:?\s*r\$|cupom|use o cupom|link|👉|🔗|frete|em até|ou em|à vista|a vista|no pix|\d+x|parcel|economia|desconto|resgate|compre|aproveite|corre|grupo|entre|siga|clique|acesse|instagram|telegram|whatsapp))/i;
 
+// "ou em até 12x de R$ 333,38 sem juros" → "em até 12x de R$ 333,38 sem juros"
+export function parseInstallments(text) {
+  const m = String(text || '').match(/(?:em\s+até|até|em)\s*(\d{1,2})\s*x\s*(?:de\s*)?(R\$\s?[\d.]+(?:,\d{2})?)?\s*(sem juros|s\/\s?juros|com juros)?/i)
+    || String(text || '').match(/\b(\d{1,2})\s*x\s*(?:de\s*)?(R\$\s?[\d.]+(?:,\d{2})?)\s*(sem juros|s\/\s?juros)?/i);
+  if (!m || Number(m[1]) < 2) return null;
+  const val = m[2] ? ` de ${m[2].replace(/R\$\s?/, 'R$ ')}` : '';
+  const juros = m[3] ? ` ${/com/i.test(m[3]) ? 'com juros' : 'sem juros'}` : '';
+  return `em até ${Number(m[1])}x${val}${juros}`;
+}
+
+// Preço anunciado é o do PIX / à vista no PIX
+export function isPixPrice(text) {
+  return /R\$\s?[\d.,]+\s*(?:à vista\s*)?(?:no|via|pelo|com)\s*pix\b/i.test(text || '') || /\bpix\s*[:\-–]?\s*R\$\s?\d/i.test(text || '');
+}
+
 export function parseOfferText(text) {
   if (!text) return null;
   const urls = extractUrls(text);
@@ -74,11 +89,11 @@ export function parseOfferText(text) {
   if (coupon && !/[A-Z]/.test(coupon)) coupon = null; // evita pegar números soltos
   if (coupon && /^(de|do|da|desconto|abaixo|aplicado|no|na)$/i.test(coupon)) coupon = null;
 
-  const inst = text.match(/(?:em até|ou em|em)\s*(\d{1,2})\s*x\s*(?:de\s*)?(?:R\$\s?[\d.,]+)?\s*(sem juros|com juros)?/i);
-  const installments = inst ? stripEmoji(inst[0]).replace(/\s+/g, ' ') : null;
+  const installments = parseInstallments(text);
+  const pix = isPixPrice(text);
   const freeShipping = /frete\s*gr[aá]tis/i.test(text);
 
-  return { title, store, price, oldPrice, discount, coupon, installments, freeShipping, urls };
+  return { title, store, price, oldPrice, discount, coupon, installments, pix, freeShipping, urls };
 }
 
 // Mensagem só de cupom (sem produto): "Novo Cupom no Mercado Livre | 10% OFF em R$79 | Cupom: BLACKFRIDAY"

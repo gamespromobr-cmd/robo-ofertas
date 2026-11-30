@@ -77,17 +77,23 @@ export function renderTemplate(body, offer, link) {
   const vars = {
     produto: offer.title || '',
     loja: storeLabel(offer.store),
-    preco: offer.price ? brl(offer.price) : '',
+    preco: offer.price ? brl(offer.price) + (offer.pix ? ' no PIX' : '') : '',
     preco_original: offer.old_price && offer.old_price > (offer.price || 0) ? brl(offer.old_price) : '',
     desconto: disc ? `${disc}%` : '',
     desconto_txt: disc ? `(-${disc}%)` : '',
     cupom: offer.coupon || '',
-    parcelamento: offer.installments || '',
+    parcelamento: offer.installments ? (offer.pix ? 'ou ' : '') + offer.installments.replace(/^Em /, 'em ') : '',
     frete: offer.free_shipping ? 'Frete grátis' : '',
     link: link || '',
     cta,
     categoria: offer.category || '',
   };
+  // Template sem {parcelamento}: coloca a linha das parcelas logo depois do preço (a oferta original tinha)
+  if (vars.parcelamento && !/\{parcelamento\}/.test(body)) {
+    const lines = body.split('\n');
+    const i = lines.findIndex((l) => l.includes('{preco}'));
+    if (i >= 0) { lines.splice(i + 1, 0, '💳 {parcelamento}'); body = lines.join('\n'); }
+  }
   return fillTemplate(body, vars);
 }
 

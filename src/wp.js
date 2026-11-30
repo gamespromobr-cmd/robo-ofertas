@@ -50,7 +50,8 @@ export function describe(offer, storeLabel, brl) {
   const old = offer.old_price && offer.old_price > (offer.price || 0) ? offer.old_price : null;
   const disc = offer.discount || (old ? Math.round((1 - offer.price / old) * 100) : null);
   parts.push(`${old ? `De ${brl(old)} por ` : 'Por '}${brl(offer.price)}${disc ? ` (${disc}% OFF)` : ''} ${['mercadolivre', 'aliexpress'].includes(offer.store) ? 'no' : 'na'} ${storeLabel(offer.store)}`.replace(/^Por R\$/, 'Por R$'));
-  if (offer.installments) parts.push(String(offer.installments).replace(/^Em /, 'em '));
+  if (offer.pix) parts[0] = parts[0].replace(brl(offer.price), `${brl(offer.price)} no PIX`);
+  if (offer.installments) parts.push((offer.pix ? 'ou ' : '') + String(offer.installments).replace(/^Em /, 'em '));
   if (offer.free_shipping) parts.push('Frete grátis');
   if (offer.coupon) parts.push(`Cupom: ${offer.coupon}`);
   return parts.join(' · ');

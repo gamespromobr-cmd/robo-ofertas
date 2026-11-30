@@ -92,6 +92,7 @@ addColumn('coupons', 'max_discount', 'TEXT');
 addColumn('coupons', 'min_value', 'TEXT');
 addColumn('offers', 'curation', 'TEXT'); // pendente | aprovada | descartada (fila de curadoria)
 addColumn('offers', 'curation_automation', 'INTEGER');
+addColumn('offers', 'pix', 'INTEGER DEFAULT 0'); // preço é o do PIX (à vista)
 addColumn('offers', 'bundle_key', 'TEXT'); // ofertas que vieram juntas num post com vários produtos
 addColumn('offers', 'list_label', 'TEXT'); // nome curto do item dentro da lista ("Digital + 2 Jogos")
 addColumn('offers', 'wp_post_id', 'INTEGER'); // oferta já publicada no site (não duplica)

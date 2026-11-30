@@ -1,5 +1,6 @@
 // Painel web e API. Login com senha; links curtos /r/ e página de oferta são públicos.
 import { mlApiStatus, saveApp, authUrl, handleCallback, mlApiPhoto } from './mlapi.js';
+import { parseInstallments } from './parse.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -203,6 +204,7 @@ export function createServer({ wa }) {
       const id = addOffer({
         source: 'extensao', sourceName: 'Extensão (capturada)', title, store, price, oldPrice: Number(b.oldPrice) || null,
         coupon: String(b.coupon || '').trim() || null, image: /^https:\/\/[^\s"'<>]+$/.test(img) ? img.slice(0, 600) : null,
+        installments: parseInstallments(String(b.installments || '').slice(0, 120)), pix: !!b.pix,
         productUrl: url, status: configured ? 'ok' : 'sem_afiliacao',
       });
       if (!img) await fillStorePhoto(Number(id));
@@ -337,7 +339,7 @@ export function createServer({ wa }) {
     return { ...o, history: priceHistory(o.product_key, 365) };
   }));
   r.post('/api/offer/:id', h((req) => {
-    const allowed = ['title', 'price', 'old_price', 'coupon', 'installments', 'free_shipping', 'image_url', 'discount'];
+    const allowed = ['title', 'price', 'old_price', 'coupon', 'installments', 'pix', 'free_shipping', 'image_url', 'discount'];
     const sets = Object.keys(req.body).filter((k) => allowed.includes(k));
     if (sets.length) db.prepare(`UPDATE offers SET ${sets.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...sets.map((k) => req.body[k]), Date.now(), req.params.id);
     return db.prepare('SELECT * FROM offers WHERE id = ?').get(req.params.id);
