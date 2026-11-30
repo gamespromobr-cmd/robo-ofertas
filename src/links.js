@@ -1,5 +1,6 @@
 // Identifica a loja de cada link, abre links encurtados e converte para o seu link de afiliado.
 import crypto from 'node:crypto';
+import { guardUrl, safeFetch, readLimited } from './netguard.js';
 
 export const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -52,12 +53,29 @@ export function detectStore(url, awinDomains = new Set()) {
 }
 
 // Abre o link seguindo redirecionamentos (até 10) e devolve a URL final.
+// Sites que estão bloqueando o robô: espera antes de tentar de novo (não insiste à toa)
+const domainBlock = new Map(); // host -> { until, n }
+function markBlocked(host) {
+  const b = domainBlock.get(host) || { n: 0 };
+  b.n = Math.min(b.n + 1, 4);
+  b.until = Date.now() + Math.min(60, 5 * 2 ** (b.n - 1)) * 60000; // 5, 10, 20, 40 min (máx. 60)
+  domainBlock.set(host, b);
+}
+export function blockedHosts() {
+  return [...domainBlock.entries()].filter(([, b]) => b.until > Date.now()).map(([h, b]) => ({ host: h, ate: b.until }));
+}
+const CHALLENGE = /browser verification|verificando (seu|o) navegador|checking your browser|just a moment|cf-challenge|captcha|are you a robot|n[aã]o sou um rob[oô]/i;
+
 export async function expandUrl(url, { maxHops = 10, timeoutMs = 12000 } = {}) {
   let current = url;
   for (let i = 0; i < maxHops; i++) {
     // Awin: o destino já vem no parâmetro "ued", não precisa abrir
     const u = new URL(current);
     if (hostIs(u.hostname, 'awin1.com') && u.searchParams.get('ued')) return u.searchParams.get('ued');
+    await guardUrl(current); // nunca abre endereço interno (SSRF)
+    const host = u.hostname.toLowerCase();
+    const blk = domainBlock.get(host);
+    if (blk && blk.until > Date.now()) throw Object.assign(new Error(`link protegido contra robôs (${host}, aguardando)`), { blocked: true });
     let res;
     try {
       res = await fetch(current, {
@@ -69,7 +87,8 @@ export async function expandUrl(url, { maxHops = 10, timeoutMs = 12000 } = {}) {
       if (i === 0) throw Object.assign(new Error(`não consegui abrir ${current}: ${e.message}`), { blocked: true });
       return current;
     }
-    if (res.status === 403 || res.status === 429) {
+    if (res.status === 403 || res.status === 429 || res.status === 503) {
+      markBlocked(host);
       const err = new Error(`link protegido contra robôs (${res.status})`);
       err.blocked = true;
       throw err;
@@ -79,9 +98,13 @@ export async function expandUrl(url, { maxHops = 10, timeoutMs = 12000 } = {}) {
       current = new URL(loc, current).toString();
       continue;
     }
-    if (res.status === 200 && isShortener(current)) {
-      // Alguns encurtadores usam meta refresh ou JavaScript
-      const html = (await res.text()).slice(0, 200000);
+    if (res.status === 200 && !detectStore(current)) {
+      // Encurtador com meta refresh/JavaScript, ou página de verificação antirrobô (só identifica, não tenta passar)
+      const html = await readLimited(res, 300000);
+      if (CHALLENGE.test(html.slice(0, 60000))) {
+        markBlocked(host);
+        throw Object.assign(new Error('link protegido contra robôs (página de verificação)'), { blocked: true });
+      }
       const m =
         html.match(/http-equiv=["']?refresh["']?[^>]*url=([^"'>]+)/i) ||
         html.match(/(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']/i) ||
@@ -91,7 +114,9 @@ export async function expandUrl(url, { maxHops = 10, timeoutMs = 12000 } = {}) {
         current = new URL(m[1].replace(/&amp;/g, '&'), current).toString();
         continue;
       }
+      return current;
     }
+    domainBlock.delete(host);
     res.body?.cancel?.().catch(() => {});
     return current;
   }
@@ -289,7 +314,7 @@ export function normalizeCookie(raw) {
 
 // Vitrine "social" de outro afiliado: pega o produto em destaque
 export async function resolveMlSocial(socialUrl) {
-  const res = await fetch(socialUrl, { headers: { 'user-agent': UA, 'accept-language': 'pt-BR' }, signal: AbortSignal.timeout(15000) });
+  const res = await safeFetch(socialUrl, { headers: { 'user-agent': UA, 'accept-language': 'pt-BR' }, signal: AbortSignal.timeout(15000) });
   const html = await res.text();
   const featured = html.match(/rl-card-featured[\s\S]{0,4000}?poly-component__title[^>]*href="([^"]+)"/);
   let url = featured ? featured[1].replace(/&amp;/g, '&') : null;
@@ -337,6 +362,7 @@ export async function mlLongParams(cred) {
   let params = grab(sample);
   let current = /^https?:/.test(sample) ? sample : 'https://' + sample;
   for (let i = 0; i < 8 && !params; i++) {
+    await guardUrl(current);
     const res = await fetch(current, { redirect: 'manual', headers: { 'user-agent': UA, 'accept-language': 'pt-BR' }, signal: AbortSignal.timeout(12000) });
     const loc = res.headers.get('location');
     if (!(res.status >= 300 && res.status < 400 && loc)) break;

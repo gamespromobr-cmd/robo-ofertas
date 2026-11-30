@@ -1,4 +1,5 @@
 // Publicação: link de afiliado → link curto do seu domínio → template → fila → WhatsApp (e site, se ligado).
+import { safeFetch } from './netguard.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -314,7 +315,7 @@ export class QueueWorker {
       try {
         if (item.image_path) image = fs.readFileSync(path.join(IMAGES_DIR, item.image_path));
         else if (item.image_url) {
-          const r = await fetch(item.image_url, { headers: { 'user-agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(15000) });
+          const r = await safeFetch(item.image_url, { headers: { 'user-agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(15000) });
           if (r.ok && /image/.test(r.headers.get('content-type') || 'image')) image = Buffer.from(await r.arrayBuffer());
         }
       } catch (e) {

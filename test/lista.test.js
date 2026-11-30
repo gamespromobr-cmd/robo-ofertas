@@ -139,3 +139,42 @@ test('ML Produtos selecionados: lê o card do painel de afiliados', async () => 
   assert.equal(it.image, 'https://http2.mlstatic.com/D_NQ_NP_2X_123456-MLA80000000000_112024-O.webp');
   assert.match(it.installments, /15x R\$ 34,66 sem juros/);
 });
+
+test('SSRF: links de grupos não podem apontar para endereços internos', async () => {
+  const { guardUrl, isPrivateIp } = await import('../src/netguard.js');
+  for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.0.1', '172.20.0.1', '169.254.169.254', '100.64.0.1', '::1', 'fd00::1', '::ffff:127.0.0.1']) assert.equal(isPrivateIp(ip), true, ip);
+  assert.equal(isPrivateIp('8.8.8.8'), false);
+  for (const u of ['http://127.0.0.1:3100/sistema/api/config', 'http://169.254.169.254/latest/meta-data', 'http://localhost/', 'file:///etc/passwd', 'https://exemplo.com:8443/x', 'http://[::1]/']) {
+    await assert.rejects(guardUrl(u), /bloqueado|não permitid/, u);
+  }
+  const { expandUrl } = await import('../src/links.js');
+  await assert.rejects(expandUrl('http://127.0.0.1:3100/sistema/'), /bloqueado|não permitid/);
+  await assert.rejects(expandUrl('http://127.0.0.1/sistema/'), /bloqueado/);
+});
+
+test('cruzamento não confunde modelos ou capacidades diferentes', () => {
+  const now = Date.now();
+  const ins = (title, price, url, status) => db.prepare(`INSERT INTO offers (created_at, updated_at, source, source_name, title, store, price, product_url, status)
+    VALUES (?, ?, 'grupo', 'G', ?, 'mercadolivre', ?, ?, ?)`).run(now, now, title, price, url, status).lastInsertRowid;
+  const a = ins('Smartphone Samsung Galaxy A56 5G 128GB Preto', 1799, null, 'sem_link');
+  const b = ins('Smartphone Samsung Galaxy A55 5G 128GB Preto', 1799, 'https://www.mercadolivre.com.br/p/MLB111', 'ok');
+  const c = ins('Console PlayStation 5 Slim Digital 825GB', 3299, null, 'sem_link');
+  const d = ins('Console PlayStation 5 Slim Digital 1TB', 3299, 'https://www.mercadolivre.com.br/p/MLB222', 'ok');
+  const e = ins('Samsung Galaxy A56 5G 128 GB Preto Smartphone', 1789, 'https://www.mercadolivre.com.br/p/MLB333', 'ok');
+  feed.crossMatch(b); feed.crossMatch(d);
+  assert.equal(db.prepare('SELECT status FROM offers WHERE id = ?').get(a).status, 'sem_link');
+  assert.equal(db.prepare('SELECT status FROM offers WHERE id = ?').get(c).status, 'sem_link');
+  feed.crossMatch(e);
+  assert.equal(db.prepare('SELECT product_url FROM offers WHERE id = ?').get(a).product_url, 'https://www.mercadolivre.com.br/p/MLB333');
+});
+
+test('memória de links: link travado resolvido uma vez vale para os próximos', async () => {
+  feed.rememberLink('https://desconto.games/ABC123#x', 'https://www.amazon.com.br/dp/B0MEMORIA1', 'amazon', null, 'extensão');
+  saveConfig({ ...getConfig(), credentials: { ...getConfig().credentials, amazon: { tag: 'gp-20' } } });
+  const now = Date.now();
+  const id = db.prepare(`INSERT INTO offers (created_at, updated_at, source, title, store, price, status, original_url) VALUES (?, ?, 'grupo', 'Teste memória', 'amazon', 10, 'pendente', ?)`)
+    .run(now, now, JSON.stringify(['https://desconto.games/ABC123'])).lastInsertRowid;
+  const o = await feed.resolveOffer(id);
+  assert.equal(o.product_url, 'https://www.amazon.com.br/dp/B0MEMORIA1');
+  assert.equal(o.status, 'ok');
+});

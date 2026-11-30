@@ -6,9 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getConfig, saveConfig, getHistory, getOffer } from './store.js';
 import { buildOffer, DEFAULT_MIRROR } from './mirror.js';
-import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener } from './links.js';
+import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener, blockedHosts } from './links.js';
 import { db, IMAGES_DIR } from './db.js';
-import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto, crossMatch } from './feed.js';
+import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto, crossMatch, rememberLink } from './feed.js';
 import { publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy } from './publish.js';
 import { listAutomations, saveAutomation, previewAutomation, DEFAULT_AUTOMATION } from './automations.js';
 import { fetchProductInfo, searchShopee } from './search.js';
@@ -45,6 +45,11 @@ async function setOfferLink(id, rawUrl, rawImage, note) {
   const status = configuredStores(cfg.credentials).includes(store) ? 'ok' : 'sem_afiliacao';
   db.prepare('UPDATE offers SET product_url=?, store=?, product_key=?, status=?, affiliate_url=NULL, resolve_note=?, updated_at=? WHERE id=?')
     .run(url, store, productKeyFor(store, url), status, note, Date.now(), id);
+  // Guarda: o link travado original agora aponta para este produto (vale para quem repostar o mesmo link)
+  const orig = db.prepare('SELECT original_url, image_url FROM offers WHERE id = ?').get(id);
+  for (const raw of JSON.parse(orig?.original_url || '[]')) {
+    if (!detectStore(raw) || isShortener(raw)) rememberLink(raw, url, store, orig.image_url, note);
+  }
   await fillStorePhoto(id);
   crossMatch(id); // vale também para a mesma oferta vinda de outros grupos
   return db.prepare('SELECT * FROM offers WHERE id = ?').get(id);
@@ -143,7 +148,7 @@ export function createServer({ wa }) {
   r.use('/ext', express.json(), extAuth);
   r.get('/ext/pending', (req, res) => {
     const rows = db.prepare(`SELECT id, original_url FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries, 0) < 2
-        ORDER BY created_at DESC LIMIT 30`).all(Date.now() - 48 * 3600000);
+        ORDER BY created_at DESC LIMIT 30`).all(Date.now() - Number(getConfig().extQueueHours || 12) * 3600000);
     const items = [];
     for (const o of rows) {
       const url = JSON.parse(o.original_url || '[]').find((u) => !/chat\.whatsapp|wa\.me|whatsapp\.com\/channel|t\.me\/|instagram|tiktok\.com\/@|youtu|godg\.me|linktr\.ee/i.test(u));
@@ -257,7 +262,12 @@ export function createServer({ wa }) {
   }));
 
   // Extensão do Chrome: baixar já configurada e ver se está ligada
-  r.get('/api/ext-status', h(() => ({ lastSeen: extSeen, pending: db.prepare("SELECT COUNT(*) n FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries,0) < 2").get(Date.now() - 48 * 3600000).n })));
+  r.get('/api/ext-status', h(() => ({
+    lastSeen: extSeen, hours: Number(getConfig().extQueueHours || 12),
+    pending: db.prepare("SELECT COUNT(*) n FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries,0) < 2").get(Date.now() - Number(getConfig().extQueueHours || 12) * 3600000).n,
+    memory: db.prepare('SELECT COUNT(*) n FROM resolved_links').get().n,
+    blocked: blockedHosts(),
+  })));
   r.get('/api/ext-download', (req, res) => {
     const cfg = getConfig();
     if (!cfg.extensionToken) saveConfig({ ...cfg, extensionToken: crypto.randomBytes(24).toString('base64url') });

@@ -1,4 +1,5 @@
 // Publicar a oferta no site (WordPress, tipo de conteúdo "oferta") usando senha de aplicativo.
+import { safeFetch } from './netguard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getConfig } from './store.js';
@@ -30,7 +31,7 @@ async function uploadImage(a, offer) {
   let buf;
   if (offer.image_path) buf = fs.readFileSync(path.join(IMAGES_DIR, offer.image_path));
   else if (offer.image_url) {
-    const r = await fetch(offer.image_url, { signal: AbortSignal.timeout(15000) });
+    const r = await safeFetch(offer.image_url, { signal: AbortSignal.timeout(15000) });
     if (!r.ok) return null;
     buf = Buffer.from(await r.arrayBuffer());
   } else return null;

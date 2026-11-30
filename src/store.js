@@ -39,6 +39,7 @@ const DEFAULT_CONFIG = {
   // Espelhamentos
   mirrors: [],
   mlHub: { enabled: true, intervalMin: 30, pages: 3 }, // Produtos selecionados do ML no Feed
+  extQueueHours: 12, // ofertas travadas esperam a extensão por até X horas
   feedAllGroups: true, // Feed lê todos os grupos em que o número não é admin
   feedExclude: [], // grupos que não entram no Feed mesmo com "todos" ligado
   // Envio

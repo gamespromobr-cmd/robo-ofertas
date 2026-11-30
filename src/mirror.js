@@ -1,4 +1,5 @@
 // Regras do espelhamento: recebe uma mensagem do grupo de origem e decide o que sai nos seus grupos.
+import { safeFetch } from './netguard.js';
 import crypto from 'node:crypto';
 import { getConfig, addHistory, wasSeen, markSeen, saveOffer, expandTargets } from './store.js';
 import {
@@ -189,7 +190,7 @@ export class Mirrorer {
       try {
         const info = await fetchProductInfo(built.storeUrls[0]);
         if (info?.image && /^https?:/.test(info.image) && !/logo|sprite|nav-|prime/i.test(info.image)) {
-          const r = await fetch(info.image, { signal: AbortSignal.timeout(15000) });
+          const r = await safeFetch(info.image, { signal: AbortSignal.timeout(15000) });
           const buf = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
           if (buf && buf.length > 3000) media = { type: 'image', buffer: buf };
         }

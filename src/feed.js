@@ -71,8 +71,18 @@ export async function resolveOffer(offerId) {
   let note = [];
   let blocked = false;
   let directLink = false; // o post trouxe o link da loja (sem encurtador próprio de outro grupo)
+  let fields = {};
 
   for (const raw of parsedUrls) {
+    // Já resolvido antes (por este robô, pela extensão ou colado à mão)? Usa na hora, sem abrir nada
+    const memo = db.prepare('SELECT * FROM resolved_links WHERE url = ?').get(normUrl(raw));
+    if (memo?.final_url) {
+      store = memo.store || detectStore(memo.final_url, new Set(awinMap.keys()));
+      productUrl = memo.final_url;
+      if (memo.image_url) fields.image_url = memo.image_url;
+      note.push(`link já resolvido antes (${memo.source || 'memória'})`);
+      break;
+    }
     try {
       let final = raw;
       const direct = detectStore(raw, new Set(awinMap.keys()));
@@ -83,6 +93,7 @@ export async function resolveOffer(offerId) {
         store = s;
         productUrl = final;
         directLink = true;
+        if (final !== raw) rememberLink(raw, final, s, null, 'redirecionamento');
         break;
       }
       note.push(`link sem loja conhecida (${new URL(final).hostname})`);
@@ -94,7 +105,6 @@ export async function resolveOffer(offerId) {
     }
   }
 
-  let fields = {};
   if (!productUrl) {
     const hint = o.store;
     if ((blocked || !parsedUrls.length || note.length) && (hint === 'mercadolivre' || hint === 'shopee')) {
@@ -137,21 +147,71 @@ export async function resolveOffer(offerId) {
   return db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
 }
 
+// ---------------- Memória de links resolvidos ----------------
+export function normUrl(u) {
+  try {
+    const x = new URL(u);
+    x.hash = '';
+    return x.toString().replace(/\/$/, '');
+  } catch { return String(u || ''); }
+}
+export function rememberLink(raw, finalUrl, store, imageUrl, source) {
+  if (!raw || !finalUrl) return;
+  db.prepare(`INSERT INTO resolved_links (url, final_url, store, image_url, source, at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(url) DO UPDATE SET final_url=excluded.final_url, store=excluded.store, image_url=COALESCE(excluded.image_url, resolved_links.image_url), source=excluded.source, at=excluded.at`)
+    .run(normUrl(raw), finalUrl, store || null, imageUrl || null, source || null, Date.now());
+}
+
 // ---------------- Mesma oferta em outra fonte ----------------
 // A mesma promoção costuma aparecer em vários grupos/canais. Se uma fonte usa link protegido (ex.: desconto.games)
 // e outra posta o link direto da loja, o robô junta as duas: a protegida ganha o link da loja.
 // Só compara texto e preço no banco: não abre página nenhuma.
 const MATCH_WINDOW = 48 * 3600000;
-function sameOffer(a, b) {
+// "Assinatura" do modelo: palavras com número (A56, 128GB, RTX4060, PS5, 1TB...). Capacidades normalizadas.
+function modelTokens(title) {
+  const t = String(title || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/playstation\s*(\d)/g, 'ps$1').replace(/xbox\s+series\s+([xs])/g, 'xboxseries$1')
+    .replace(/(\d+)\s*(gb|tb|mb|hz|w|pol|polegadas|"|mah|l)\b/g, '$1$2').replace(/(\d+)\s*"/g, '$1pol');
+  const out = new Set();
+  for (const w of t.split(/[^a-z0-9]+/)) {
+    if (!/\d/.test(w) || w.length > 14) continue;
+    if (/^\d{1,2}$/.test(w)) continue; // números soltos ("5", "2") dizem pouco
+    if (/^(19|20)\d{2}$/.test(w)) continue; // anos
+    if (w === '5g' || w === '4g') continue;
+    out.add(w.replace(/^0+/, ''));
+  }
+  return out;
+}
+const MARCAS = /\b(samsung|apple|iphone|xiaomi|redmi|poco|motorola|lg|sony|playstation|ps5|ps4|xbox|nintendo|switch|dell|lenovo|acer|asus|hp|logitech|razer|hyperx|redragon|jbl|philips|philco|electrolux|brastemp|consul|mondial|britania|multilaser|positivo|tcl|aoc|samsung|gigabyte|msi|corsair|kingston|sandisk|wd|seagate|intel|amd|nvidia)\b/;
+const brandOf = (t) => (String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(MARCAS) || [])[1] || null;
+
+/** Pontuação 0..1 de "é a mesma oferta". 0 = não é. */
+export function sameOffer(a, b) {
   if (!a.title || !b.title || a.store !== b.store) return 0;
-  const sim = titleSimilarity(a.title, b.title);
   const tokens = Math.min(...[a.title, b.title].map((t) => t.split(/\s+/).filter((w) => w.length > 1).length));
   if (tokens < 3) return 0;
+  // Modelo/capacidade diferentes = produtos diferentes (Galaxy A55 x A56, PS5 825GB x 1TB)
+  const ma = modelTokens(a.title);
+  const mb = modelTokens(b.title);
+  if (ma.size && mb.size) {
+    for (const x of ma) if (!mb.has(x)) return 0;
+    for (const x of mb) if (!ma.has(x)) return 0;
+  }
+  const ba = brandOf(a.title);
+  const bb = brandOf(b.title);
+  if (ba && bb && ba !== bb) return 0;
+  if (a.category && b.category && a.category !== 'Outros' && b.category !== 'Outros' && a.category !== b.category) return 0;
+  const sim = titleSimilarity(a.title, b.title);
+  // Postadas muito longe no tempo: exige mais
+  const hours = Math.abs((a.created_at || 0) - (b.created_at || 0)) / 3600000;
+  const timeBonus = hours <= 6 ? 0.05 : hours <= 24 ? 0 : -0.05;
   if (a.price && b.price) {
     const diff = Math.abs(a.price - b.price) / Math.max(a.price, b.price);
-    return diff <= 0.05 && sim >= 0.7 ? sim : 0;
+    if (diff > 0.05) return 0;
+    const score = sim + timeBonus + (diff <= 0.01 ? 0.05 : 0);
+    return score >= 0.7 ? Math.min(1, score) : 0;
   }
-  return sim >= 0.9 ? sim : 0;
+  return sim + timeBonus >= 0.9 ? sim : 0;
 }
 export function crossMatch(offerId) {
   const o = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);

@@ -1,4 +1,5 @@
 // Artes das ofertas (templates de imagem): versão WhatsApp/Telegram (quadrada) e Instagram (vertical).
+import { safeFetch } from './netguard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,7 +71,7 @@ async function productImage(offer) {
   try {
     if (offer.image_path) return await loadImage(fs.readFileSync(path.join(IMAGES_DIR, offer.image_path)));
     if (offer.image_url) {
-      const r = await fetch(offer.image_url, { signal: AbortSignal.timeout(15000) });
+      const r = await safeFetch(offer.image_url, { signal: AbortSignal.timeout(15000) });
       if (r.ok) return await loadImage(Buffer.from(await r.arrayBuffer()));
     }
   } catch { /* sem foto */ }

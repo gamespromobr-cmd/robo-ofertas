@@ -1,3 +1,4 @@
+import { safeFetch, readLimited } from './netguard.js';
 // Busca de produtos pelo nome (para ofertas sem link aproveitável) e leitura de páginas de produto.
 import crypto from 'node:crypto';
 import { UA } from './links.js';
@@ -85,9 +86,9 @@ export async function findByTitle({ title, store, price }, credentials) {
 
 // ---------------- Ler página de produto (publicar colando a URL) ----------------
 export async function fetchProductInfo(url) {
-  const res = await fetch(url, { headers: { 'user-agent': UA, 'accept-language': 'pt-BR,pt;q=0.9' }, redirect: 'follow', signal: AbortSignal.timeout(15000) });
+  const res = await safeFetch(url, { headers: { 'user-agent': UA, 'accept-language': 'pt-BR,pt;q=0.9' }, signal: AbortSignal.timeout(15000) });
   if (res.status === 403 || res.status === 503) throw new Error(`a loja não deixou ler a página (${res.status}); preencha os dados à mão`);
-  const html = (await res.text()).slice(0, 1500000);
+  const html = await readLimited(res, 1500000);
   const meta = (p) => {
     const m = html.match(new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${p}["'][^>]+content=["']([^"']+)["']`, 'i')) ||
       html.match(new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name|itemprop)=["']${p}["']`, 'i'));

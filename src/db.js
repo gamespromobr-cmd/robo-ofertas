@@ -101,6 +101,8 @@ addColumn('offers', 'ext_tries', 'INTEGER DEFAULT 0');
 addColumn('offers', 'photo_tries', 'INTEGER DEFAULT 0'); // vezes que a extensão tentou buscar a foto na loja // vezes que a extensão tentou abrir o link travado // foto do post é a foto da loja (prévia de link direto da loja)
 db.exec(`
 CREATE TABLE IF NOT EXISTS cta_lists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+-- Memória de links já resolvidos: link encurtado/travado -> link da loja (reaproveitado por todos os grupos)
+CREATE TABLE IF NOT EXISTS resolved_links (url TEXT PRIMARY KEY, final_url TEXT, store TEXT, image_url TEXT, source TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS ctas (id INTEGER PRIMARY KEY AUTOINCREMENT, list_id INTEGER, text TEXT NOT NULL, store TEXT);
 `);
 if (!db.prepare("SELECT 1 FROM templates WHERE kind = 'cupom' LIMIT 1").get()) {
@@ -151,4 +153,5 @@ export function cleanup() {
   db.prepare('DELETE FROM clicks WHERE at < ?').run(now - 90 * day);
   db.prepare("DELETE FROM queue WHERE status IN ('enviada','cancelada','falha') AND created_at < ?").run(now - 30 * day);
   db.prepare('DELETE FROM log WHERE at < ?').run(now - 30 * day);
+  db.prepare('DELETE FROM resolved_links WHERE at < ?').run(now - 30 * day);
 }
