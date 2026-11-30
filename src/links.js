@@ -442,8 +442,8 @@ async function convertMercadoLivreOficial(finalUrl, cred) {
 // Usa a sessão da sua conta de Associado (cookie colado em Programas de Afiliado). Não passa pelo nosso site,
 // então não fere a regra da Amazon contra redirecionamento.
 const amazonShortCache = new Map();
-export async function amazonShortUrl(longUrl, cred) {
-  if (amazonShortCache.has(longUrl)) return amazonShortCache.get(longUrl);
+export async function amazonShortUrl(longUrl, cred, { noCache = false } = {}) {
+  if (!noCache && amazonShortCache.has(longUrl)) return amazonShortCache.get(longUrl);
   const qs = new URLSearchParams({ longUrl, marketplaceId: '526970', storeId: cred.tag });
   const res = await fetch(`https://www.amazon.com.br/associates/sitestripe/getShortUrl?${qs}`, {
     headers: { cookie: normalizeCookie(cred.cookie), 'user-agent': UA, accept: 'application/json', referer: longUrl },

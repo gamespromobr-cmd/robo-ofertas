@@ -12,7 +12,7 @@ export function setAlertSender(instance) {
 export async function alert(kind, text) {
   logEvent('alerta', text, { kind });
   const cfg = getConfig().alerts || {};
-  const flag = { ml: 'mlSession', fila: 'queueFailures', grupos: 'groupsFull' }[kind];
+  const flag = { ml: 'mlSession', amazon: 'mlSession', fila: 'queueFailures', grupos: 'groupsFull' }[kind];
   if (!cfg.phone || (flag && cfg[flag] === false)) return;
   if (Date.now() - (last.get(kind) || 0) < 6 * 3600000) return;
   if (!wa || wa.status !== 'conectado') return;

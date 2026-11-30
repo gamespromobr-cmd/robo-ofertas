@@ -23,6 +23,7 @@ import { syncMlHub } from './mlhub.js';
 import { mlPhotoState } from './photos.js';
 import { pickGroup, countSmartClick, smartStats } from './smartlink.js';
 import { siteDailyStatus, runSiteDaily } from './siteauto.js';
+import { conn, checkAll } from './health.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -179,6 +180,7 @@ export function createServer({ wa }) {
     const cfg = getConfig();
     saveConfig({ ...cfg, credentials: { ...cfg.credentials, [store]: { ...cfg.credentials[store], cookie } } });
     logEvent('extensao', `sessão de ${store} atualizada pela extensão`);
+    setTimeout(() => checkAll(wa).catch(() => {}), 2000);
     res.json({ ok: true });
   });
   // Oferta capturada pela extensão (página aberta ou link colado) → Feed, com o seu link de afiliado
@@ -362,6 +364,8 @@ export function createServer({ wa }) {
     res.set('content-disposition', 'attachment; filename="robo-ofertas-extensao.zip"').type('application/zip').send(makeZip(files));
   });
 
+  r.get('/api/connections', h(() => conn));
+  r.post('/api/connections/check', h(async () => checkAll(wa)));
   r.get('/api/site-daily', h(() => siteDailyStatus()));
   r.post('/api/site-daily/run', h(async () => ({ posted: await runSiteDaily() })));
   r.get('/api/smartlink', h(() => ({ stats: smartStats(wa) })));

@@ -135,7 +135,17 @@ const tplOptions = (sel) => `<option value="">Template padrão</option>` + (S.te
 async function loadTemplates() { S.templates = await api('templates'); }
 
 // ---------- Início ----------
+function connCard(cx) {
+  const dot = (v) => (v.ok === true ? '🟢' : v.ok === false ? '🔴' : '⚪');
+  const order = ['WhatsApp', 'Mercado Livre', 'Amazon', 'Shopee', 'AliExpress'];
+  const rows = order.filter((k) => cx[k]).map((k) => `<tr><td>${dot(cx[k])} <b>${k}</b></td><td>${esc(cx[k].msg)}</td><td class="muted">${cx[k].ok === false ? 'caiu ' + ago(cx[k].since) : 'testado ' + ago(cx[k].at)}</td></tr>`).join('');
+  return `<div class="card"><h2>Conexões</h2>${rows ? `<table>${rows}</table>` : '<p class="muted">Ainda testando (leva até 1 minuto depois de reiniciar).</p>'}
+    <p class="muted">🟢 funcionando · 🔴 caiu (você também recebe aviso no WhatsApp${S.cfg.alerts?.phone ? '' : ', <b>cadastre o seu número em Configurações → Preferências</b>'}) · ⚪ não configurado. Testa sozinho a cada 30 min.</p>
+    <div class="btns"><button class="btn sec sm" onclick="connCheck(this)">Testar agora</button></div></div>`;
+}
+async function connCheck(b) { b.disabled = true; b.textContent = 'Testando…'; await guard(async () => { await api('connections/check', {}); render(); }); }
 async function pInicio() {
+  const cx = await api('connections');
   const s = await api('stats');
   const autos = await api('automations');
   const max = Math.max(1, ...s.dias.flatMap((d) => [d.ofertas, d.enviadas, d.cliques]));
@@ -147,7 +157,7 @@ async function pInicio() {
     [!!cfg.profile.shortBase, 'Ligar os links curtos com o seu domínio', 'config'],
     [autos.some((a) => a.enabled), 'Criar um Divulgador automático', 'divulgador'],
   ];
-  return `<div class="stats">
+  return connCard(cx) + `<div class="stats">
     ${[['Ofertas hoje no Feed', s.hoje.ofertas], ['Prontas para postar', s.prontas], ['Precisam do link', s.semLink], ['Enviadas hoje', s.hoje.enviadas], ['Cliques hoje', s.hoje.cliques], ['Na fila', s.fila.pendente || 0]]
       .map(([l, v]) => `<div class="stat"><span>${l}</span><b>${v}</b></div>`).join('')}</div>
   <div class="row" style="grid-template-columns:2fr 1fr;align-items:start">

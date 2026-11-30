@@ -10,6 +10,7 @@ import { AutomationRunner } from './automations.js';
 import { MlHubRunner } from './mlhub.js';
 import { PhotoRunner } from './photos.js';
 import { SiteRunner } from './siteauto.js';
+import { HealthRunner } from './health.js';
 import { cleanup } from './db.js';
 import { setAlertSender } from './alerts.js';
 
@@ -66,6 +67,7 @@ new AutomationRunner().start();
 new MlHubRunner().start();
 new PhotoRunner().start();
 new SiteRunner().start();
+new HealthRunner(wa).start();
 setInterval(cleanup, 6 * 3600000).unref();
 
 process.on('unhandledRejection', (e) => console.error('[erro]', e));

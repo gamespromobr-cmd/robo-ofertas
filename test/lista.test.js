@@ -262,3 +262,17 @@ test('lê vários cupons na mesma linha', async () => {
   assert.equal(parseOfferText('PS5 Digital\n👉 https://s.click.aliexpress.com/e/_x\n🏷 Cupom: RELAMP2 ou BLACKAE9 ou AFFBF08\nR$ 3.999,00').coupon, 'RELAMP2 ou BLACKAE9 ou AFFBF08');
   assert.equal(parseOfferText('Silent Hill (Mercado Livre)\n👉 https://desconto.games/u9qL6gc\n🏷️ Cupom: MELIHAZ\nR$ 219,97 no Pix').coupon, 'MELIHAZ');
 });
+
+test('status das conexões: marca o que caiu e o que não está configurado', async () => {
+  const { checkAll } = await import('../src/health.js');
+  saveConfig({ ...getConfig(), credentials: { ...getConfig().credentials, mercadolivre: { cookie: 'ssid=x' }, amazon: { tag: 'gp-20' }, shopee: {} } });
+  const orig = globalThis.fetch;
+  globalThis.fetch = async () => new Response('', { status: 403 });
+  try {
+    const c = await checkAll({ status: 'conectado' });
+    assert.equal(c.WhatsApp.ok, true);
+    assert.equal(c['Mercado Livre'].ok, false);
+    assert.equal(c.Amazon.ok, null);
+    assert.equal(c.Shopee.ok, null);
+  } finally { globalThis.fetch = orig; }
+});
