@@ -245,6 +245,11 @@ function storeSearchUrl(o) {
   return { amazon: `https://www.amazon.com.br/s?k=${e}`, mercadolivre: `https://lista.mercadolivre.com.br/${slug}`, shopee: `https://shopee.com.br/search?keyword=${e}`,
     aliexpress: `https://pt.aliexpress.com/w/wholesale-${slug}.html`, magalu: `https://www.magazineluiza.com.br/busca/${e}/`, kabum: `https://www.kabum.com.br/busca/${slug}` }[o.store] || `https://www.google.com/search?q=${e}`;
 }
+async function saveSmartLink() {
+  const groups = pickedGroups('sl-groups').filter((j) => !j.startsWith('list:'));
+  S.cfg.smartLink = { ...(S.cfg.smartLink || {}), enabled: $('#sl-on').checked, limit: Number($('#sl-limit').value) || 1000, warnPct: Number($('#sl-warn').value) || 90, fallback: $('#sl-fb').value.trim(), groups };
+  await saveCfg('Link inteligente salvo ✔'); render();
+}
 function pasteLink(id) {
   const o = (S.feedRows || []).find((x) => x.id === id) || {};
   openModal(`<h2>Colar o link do produto</h2><p class="muted">O grupo de origem usou um link protegido (ex.: desconto.games), que o robô não consegue abrir. ${o.store === 'amazon' ? 'Na Amazon não existe busca automática para quem ainda não tem 10 vendas no mês (regra da API da Amazon).' : ''}</p>
@@ -450,7 +455,20 @@ async function publishCoupon(id) { const r = await api(`coupons/${id}/text`); op
 // ---------- Links ----------
 async function pLinks() {
   const list = await api('links');
-  return `<div class="card"><h2>Links curtos</h2><p class="muted">Cada oferta publicada ganha um link ${esc(S.cfg.profile.shortBase || '(configure o endereço em Site, links e ajustes)')}/código. Os cliques são contados aqui.</p>
+  const sl = { enabled: false, groups: [], limit: 1000, warnPct: 90, fallback: '', ...(S.cfg.smartLink || {}) };
+  const st = (await api('smartlink')).stats;
+  const site = (S.cfg.wordpress?.url || 'https://www.gamespromo.com.br').replace(/\/$/, '');
+  return `<div class="card"><h2>Link inteligente ${sl.enabled ? '<span class="tag ok">ligado</span>' : '<span class="tag warn">desligado</span>'}</h2>
+    <p>Um link só para a bio do Instagram e os anúncios: <b><code>${esc(site)}/r/grupos</code></b> <button class="btn ghost sm" onclick="navigator.clipboard.writeText('${esc(site)}/r/grupos');toast('Copiado')">Copiar</button></p>
+    <p class="muted">Leva cada pessoa para o primeiro grupo da lista que ainda tem vaga. Quando ele chega no limite, passa para o próximo sozinho. Quando o último grupo com vaga passar de ${sl.warnPct}% do limite, você recebe um aviso no WhatsApp para criar um grupo novo. O número do robô precisa ser admin dos grupos (para gerar o convite).</p>
+    <label class="inline"><input type="checkbox" id="sl-on" ${sl.enabled ? 'checked' : ''}> Ligado</label>
+    <div class="row"><div><label>Limite por grupo (o WhatsApp aceita até 1024)</label><input type="number" id="sl-limit" min="50" max="1024" value="${sl.limit}"></div>
+     <div><label>Avisar quando o último grupo passar de (%)</label><input type="number" id="sl-warn" min="50" max="100" value="${sl.warnPct}"></div></div>
+    <label>Se todos estiverem cheios, mandar para (opcional, ex.: canal do WhatsApp)</label><input type="url" id="sl-fb" value="${esc(sl.fallback)}" placeholder="https://whatsapp.com/channel/...">
+    <label>Grupos (enchem em ordem alfabética: dê nomes como "Games Promo 01", "Games Promo 02"...)</label>${groupPicker('sl-groups', sl.groups, { onlyAdmin: true })}
+    ${st.length ? `<table style="margin-top:10px"><tr><th>Grupo</th><th>Membros</th><th>Entradas pelo link (7 dias)</th></tr>${st.map((g) => `<tr><td>${esc(g.subject)}</td><td>${g.size}/${sl.limit}${g.size >= sl.limit ? ' <span class="tag bad">cheio</span>' : ''}</td><td>${g.clicks7d}</td></tr>`).join('')}</table>` : ''}
+    <div class="btns"><button class="btn" onclick="saveSmartLink()">Salvar</button></div></div>
+   <div class="card"><h2>Links curtos</h2><p class="muted">Cada oferta publicada ganha um link ${esc(S.cfg.profile.shortBase || '(configure o endereço em Site, links e ajustes)')}/código. Os cliques são contados aqui.</p>
    ${list.length ? `<table><tr><th>Link</th><th>Produto</th><th>Loja</th><th>Cliques</th><th>Criado</th></tr>${list.map((l) => `<tr><td><code>${esc(l.code)}</code></td><td>${esc(l.title || '')}</td><td>${esc(store(l.store))}</td><td><b>${l.clicks}</b></td><td>${dt(l.created_at)}</td></tr>`).join('')}</table>` : '<p class="muted">Nenhum link ainda.</p>'}</div>`;
 }
 

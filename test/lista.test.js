@@ -198,3 +198,17 @@ test('foto do ML pela sessão: pega a foto grande e reconhece quando a sessão c
     assert.ok(seen.every(([u]) => /mercadolivre\.com\.br/.test(u)), 'cookie só vai para o ML');
   } finally { globalThis.fetch = orig; }
 });
+
+test('link inteligente: manda para o primeiro grupo com vaga e pula os cheios', async () => {
+  const { pickGroup } = await import('../src/smartlink.js');
+  saveConfig({ ...getConfig(), smartLink: { enabled: true, groups: ['b@g.us', 'a@g.us', 'c@g.us'], limit: 1000, warnPct: 90 } });
+  const wa = {
+    status: 'conectado', refreshGroups: async () => {},
+    groups: new Map([['a@g.us', { subject: 'GP 01', size: 1000, isAdmin: true }], ['b@g.us', { subject: 'GP 02', size: 420, isAdmin: true }], ['c@g.us', { subject: 'GP 03', size: 0, isAdmin: true }]]),
+    sock: { groupInviteCode: async (jid) => 'CODE-' + jid[0] },
+  };
+  const r = await pickGroup(wa);
+  assert.equal(r.url, 'https://chat.whatsapp.com/CODE-b');
+  wa.groups.get('b@g.us').size = 1000;
+  assert.equal((await pickGroup(wa)).url, 'https://chat.whatsapp.com/CODE-c');
+});

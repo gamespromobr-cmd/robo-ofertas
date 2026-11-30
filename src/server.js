@@ -21,6 +21,7 @@ import { vitrineRouter } from './vitrine.js';
 import { makeZip } from './zip.js';
 import { syncMlHub } from './mlhub.js';
 import { mlPhotoState } from './photos.js';
+import { pickGroup, countSmartClick, smartStats } from './smartlink.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -93,6 +94,16 @@ export function createServer({ wa }) {
   app.set('trust proxy', 1);
 
   // ---- Links curtos públicos: gamespromo.com.br/r/<código> ----
+  // Link inteligente (público): gamespromo.com.br/r/grupos → grupo com vaga
+  app.get('/r/grupos', async (req, res) => {
+    res.set('cache-control', 'no-store');
+    try {
+      const r = await pickGroup(wa);
+      countSmartClick(r.group?.jid);
+      if (r.url) return res.redirect(302, r.url);
+    } catch (e) { console.error('[link inteligente]', e.message); }
+    res.status(503).type('html').send('<meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:24px">Os grupos estão cheios no momento. Volte daqui a pouco! 🎮</p>');
+  });
   app.get('/r/:code', (req, res) => {
     const l = db.prepare('SELECT * FROM short_links WHERE code = ?').get(req.params.code);
     if (!l) return res.status(404).send('Link não encontrado ou expirado.');
@@ -311,6 +322,7 @@ export function createServer({ wa }) {
     res.set('content-disposition', 'attachment; filename="robo-ofertas-extensao.zip"').type('application/zip').send(makeZip(files));
   });
 
+  r.get('/api/smartlink', h(() => ({ stats: smartStats(wa) })));
   r.post('/api/mlhub/sync', h(async () => ({ added: await syncMlHub({ pages: Number(getConfig().mlHub?.pages || 3) }) })));
 
   // Publicar
