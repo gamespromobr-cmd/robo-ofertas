@@ -41,7 +41,7 @@ const store = (s) => STORE_NAME[s] || s || '—';
 const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : `há ${Math.round(m / 1440)} d`; };
 const dt = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 // Foto da loja (direto do site da loja, sem guardar nada) tem prioridade; a miniatura do grupo é só reserva
-const imgOf = (o) => o.image_url || (o.image_path ? `img/${o.image_path}` : '');
+const imgOf = (o) => o.image_url || (o.image_path && (o.photo_ok || o.source !== 'grupo' || S.cfg.images?.groupPhoto === 'usar') ? `img/${o.image_path}` : '');
 const groupName = (jid) => S.state?.wa.groups.find((g) => g.jid === jid)?.subject || jid;
 
 async function api(path, body, method) {
@@ -658,14 +658,35 @@ async function saveCreds() {
 // ---------- Templates (Imagem, Texto, Cupons, CTA, CTAs Manuais) ----------
 const VARS = ['{produto}', '{loja}', '{preco}', '{preco_original}', '{desconto}', '{desconto_txt}', '{cupom}', '{parcelamento}', '{frete}', '{link}', '{cta}', '{categoria}'];
 const CVARS = ['{loja}', '{codigo}', '{desconto}', '{desconto_maximo}', '{valor_minimo}', '{link}', '{descricao}'];
-let tplTab = 'imagem';
+let tplTab = 'padrao';
 async function pTemplates() {
-  const tabs = [['imagem', 'Imagem'], ['texto', 'Texto'], ['cupons', 'Cupons'], ['cta', 'CTA'], ['ctas', 'CTAs Manuais']];
+  const tabs = [['padrao', 'Padrão'], ['imagem', 'Imagem'], ['texto', 'Texto'], ['cupons', 'Cupons'], ['cta', 'CTA'], ['ctas', 'CTAs Manuais']];
   const head = `<div class="tabs">${tabs.map(([k, l]) => `<button class="${tplTab === k ? 'on' : ''}" onclick="tplTab='${k}';editing=null;render()">${l}</button>`).join('')}</div>`;
+  if (tplTab === 'padrao') return head + await tplPadrao();
   if (tplTab === 'imagem') return head + await tplImagem();
   if (tplTab === 'cta') return head + tplCta();
   if (tplTab === 'ctas') return head + await tplCtas();
   return head + await tplTexto(tplTab === 'cupons' ? 'cupom' : 'texto');
+}
+// Escolha do visual padrão: vale para Publicar (Feed) e para o Divulgador automático (opção "Padrão")
+async function tplPadrao() {
+  const im = S.cfg.images || {};
+  const arts = await api('art/templates');
+  const cur = im.mode === 'arte' ? im.template : 'foto';
+  const card = (key, name, desc, img) => `<div class="card" style="margin:0;${cur === key ? 'outline:2px solid var(--accent)' : ''}">
+    <h3 style="margin-top:0">${esc(name)} ${cur === key ? '<span class="tag ok">padrão</span>' : ''}</h3>
+    ${img ? `<img src="${img}" loading="lazy" style="width:100%;border-radius:10px;border:1px solid var(--line)">` : `<div style="aspect-ratio:1;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);border-radius:10px;text-align:center;padding:16px" class="muted">Só a foto do produto, tirada da loja.<br>Sem arte por cima.</div>`}
+    <p class="muted" style="min-height:38px">${desc}</p>
+    <button class="btn ${cur === key ? 'ghost' : ''}" ${cur === key ? 'disabled' : ''} onclick="setDefaultLook('${key}')">${cur === key ? 'Em uso' : 'Usar como padrão'}</button></div>`;
+  const desc = { cabecalho: 'Sua faixa no topo e a foto do produto em fundo branco.', noite: 'Fundo escuro, foto em cartão branco, nome e cupom.', ciano: 'Fundo ciano, foto em cartão branco, nome e cupom.', claro: 'Fundo claro, foto em cartão branco, nome e cupom.', produto: 'Fundo branco, foto, nome e cupom.' };
+  return `<div class="card"><h2>Visual padrão das postagens</h2><p class="muted">O que você escolher aqui é usado em <b>Publicar</b> (Feed) e no <b>Divulgador automático</b> quando a imagem estiver em "Padrão". O preço não vai na imagem: ele já está no texto da mensagem. Nenhuma arte usa foto de outro grupo, só a foto da loja.</p></div>
+   <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px">
+    ${card('foto', 'Só a foto do produto', 'A foto da loja, limpa, como vem no site.', '')}
+    ${arts.map((a) => card(a.key, a.name, desc[a.key] || '', `api/art/preview?template=${a.key}&format=whatsapp&t=${Date.now()}`)).join('')}</div>`;
+}
+async function setDefaultLook(key) {
+  S.cfg.images = { ...(S.cfg.images || {}), mode: key === 'foto' ? 'foto' : 'arte', template: key === 'foto' ? (S.cfg.images?.template || 'noite') : key };
+  await saveCfg('Visual padrão salvo ✔'); render();
 }
 async function tplImagem() {
   const im = S.cfg.images || {};

@@ -155,6 +155,19 @@ export function createServer({ wa }) {
     }
     res.json({ items });
   });
+  // Fotos: ofertas com link da loja mas sem foto (o servidor é bloqueado pelo ML; o seu Chrome não)
+  r.get('/ext/photos', (req, res) => {
+    const items = db.prepare(`SELECT id, product_url url FROM offers WHERE product_url IS NOT NULL AND image_url IS NULL AND status IN ('ok','sem_afiliacao')
+        AND created_at > ? AND COALESCE(photo_tries, 0) < 2 ORDER BY created_at DESC LIMIT 15`).all(Date.now() - 72 * 3600000);
+    res.json({ items });
+  });
+  r.post('/ext/photo', (req, res) => {
+    const id = Number(req.body.id);
+    db.prepare('UPDATE offers SET photo_tries = COALESCE(photo_tries, 0) + 1 WHERE id = ?').run(id);
+    const img = String(req.body.image || '').trim();
+    if (/^https:\/\/[^\s"'<>]+$/.test(img)) db.prepare('UPDATE offers SET image_url = ? WHERE id = ? AND image_url IS NULL').run(img.slice(0, 600), id);
+    res.json({ ok: true });
+  });
   r.post('/ext/resolved', async (req, res) => {
     const id = Number(req.body.id);
     db.prepare('UPDATE offers SET ext_tries = COALESCE(ext_tries, 0) + 1 WHERE id = ?').run(id);
@@ -445,7 +458,7 @@ export function createServer({ wa }) {
   r.get('/api/art/preview', async (req, res) => {
     try {
       let o = req.query.offerId ? db.prepare('SELECT * FROM offers WHERE id = ?').get(req.query.offerId) : null;
-      if (!o) o = db.prepare("SELECT * FROM offers WHERE (image_path IS NOT NULL OR image_url IS NOT NULL) AND price IS NOT NULL ORDER BY created_at DESC LIMIT 1").get();
+      if (!o) o = db.prepare("SELECT * FROM offers WHERE image_url IS NOT NULL AND title IS NOT NULL ORDER BY created_at DESC LIMIT 1").get();
       if (!o) o = { id: 0, title: 'Controle Sem Fio DualSense Branco para PlayStation 5', price: 379.9, old_price: 499.9, coupon: 'GAMER10', installments: 'Em até 10x sem juros', badge: 'imperdivel' };
       const cfg = getConfig();
       if (o.source) o = photoPolicy(o);

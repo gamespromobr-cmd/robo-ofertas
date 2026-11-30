@@ -126,7 +126,7 @@ export async function renderArt(offer, { template = 'noite', format = 'whatsapp'
   // Cartão branco com a foto
   const pad = 50;
   const cardY = y + (t.band ? 10 : 50);
-  const cardH = ig ? 860 : (offer.installments ? 450 : 480);
+  const cardH = ig ? (offer.coupon ? 860 : 1000) : (offer.coupon ? 600 : 700);
   roundRect(ctx, pad, cardY, W - pad * 2, cardH, 36);
   ctx.fillStyle = t.card;
   ctx.fill();
@@ -174,58 +174,26 @@ export async function renderArt(offer, { template = 'noite', format = 'whatsapp'
   }
   y += ig ? 20 : 10;
 
-  if (offer.old_price && offer.old_price > (offer.price || 0)) {
-    ctx.font = `${ig ? 42 : 34}px "Poppins Regular"`;
-    ctx.fillStyle = template === 'noite' ? '#8A97B0' : '#64748B';
-    const old = `De ${brl(offer.old_price)}`;
-    ctx.fillText(old, pad, y);
-    const ow = ctx.measureText(old).width;
-    ctx.fillRect(pad, y + (ig ? 26 : 21), ow, 3);
-    y += ig ? 60 : 46;
-  }
-  if (offer.price) {
-    ctx.font = `${ig ? 96 : 76}px "Poppins ExtraBold"`;
-    const p = brl(offer.price);
-    const pw = ctx.measureText(p).width;
-    if (t.pricePill) {
-      roundRect(ctx, pad - 6, y - 6, pw + 52, ig ? 130 : 104, 22);
-      ctx.fillStyle = t.pricePill;
-      ctx.fill();
-      ctx.fillStyle = template === 'noite' ? '#0B1220' : t.price;
-      ctx.fillText(p, pad + 20, y + 10);
-    } else {
-      ctx.fillStyle = t.price;
-      ctx.fillText(p, pad, y);
-    }
-    // Cupom à direita do preço
-    if (offer.coupon) {
-      ctx.font = `${ig ? 34 : 28}px "Poppins SemiBold"`;
-      const label = 'CUPOM';
-      const code = offer.coupon;
-      ctx.font = `${ig ? 44 : 36}px "Poppins ExtraBold"`;
-      const cw = Math.max(ctx.measureText(code).width, 120) + 48;
-      const cx = W - pad - cw;
-      const ch = ig ? 120 : 100;
-      ctx.setLineDash([12, 8]);
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = template === 'noite' ? '#22D3EE' : t.accent;
-      roundRect(ctx, cx, y - 2, cw, ch, 16);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = template === 'noite' ? '#8A97B0' : '#475569';
-      ctx.font = `${ig ? 28 : 22}px "Poppins SemiBold"`;
-      ctx.fillText(label, cx + 24, y + 10);
-      ctx.fillStyle = textColor;
-      ctx.font = `${ig ? 44 : 36}px "Poppins ExtraBold"`;
-      ctx.fillText(code, cx + 24, y + (ig ? 46 : 38));
-    }
+  // Sem preço na arte (o preço vai no texto da mensagem). Só o cupom, se tiver.
+  if (offer.coupon) {
+    const code = offer.coupon;
+    ctx.font = `${ig ? 44 : 36}px "Poppins ExtraBold"`;
+    const cw = Math.max(ctx.measureText(code).width, 120) + 48;
+    const cx = pad;
+    const ch = ig ? 120 : 100;
+    ctx.setLineDash([12, 8]);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = template === 'noite' ? '#22D3EE' : t.accent;
+    roundRect(ctx, cx, y - 2, cw, ch, 16);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = template === 'noite' ? '#8A97B0' : '#475569';
+    ctx.font = `${ig ? 28 : 22}px "Poppins SemiBold"`;
+    ctx.fillText('CUPOM', cx + 24, y + 10);
+    ctx.fillStyle = textColor;
+    ctx.font = `${ig ? 44 : 36}px "Poppins ExtraBold"`;
+    ctx.fillText(code, cx + 24, y + (ig ? 46 : 38));
     y += ig ? 150 : 120;
-  }
-  if (offer.installments && y < H - (ig ? 320 : 60)) {
-    ctx.font = `${ig ? 34 : 28}px "Poppins Regular"`;
-    ctx.fillStyle = template === 'noite' ? '#C5D0E3' : '#475569';
-    ctx.fillText(offer.installments, pad, y);
-    y += ig ? 56 : 44;
   }
 
   // Botão (só no vertical) e rodapé
@@ -338,11 +306,6 @@ async function renderHeaderPhoto(offer, { format = 'whatsapp' } = {}) {
     ctx.textBaseline = 'top';
     ctx.font = '54px "Poppins Bold"';
     for (const l of wrap(ctx, offer.title, W - 100, 2)) { ctx.fillText(l, 50, y); y += 70; }
-    if (offer.price) {
-      ctx.font = '92px "Poppins ExtraBold"';
-      ctx.fillStyle = '#0E7490';
-      ctx.fillText(brl(offer.price), 50, y + 20);
-    }
     ctx.fillStyle = '#0B1220';
     ctx.fillRect(0, H - 110, W, 110);
     ctx.fillStyle = '#FFFFFF';

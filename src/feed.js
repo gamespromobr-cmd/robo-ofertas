@@ -131,8 +131,6 @@ export async function resolveOffer(offerId) {
       match_score=COALESCE(?, match_score), image_url=COALESCE(image_url, ?), affiliate_url=COALESCE(?, affiliate_url), updated_at=? WHERE id=?`)
     .run(store, productUrl, key, status, note.join(' · ') || null, badge, drop,
       fields.match_score ?? null, fields.image_url ?? null, fields.affiliate_url ?? null, Date.now(), offerId);
-  // Post com link direto da loja: a foto do post é a do produto (quem esconde o link é quem põe faixa/QR na foto)
-  if (directLink) db.prepare('UPDATE offers SET photo_ok = 1 WHERE id = ?').run(offerId);
   if (productUrl) await fillStorePhoto(offerId);
   if (fields.image_url) dropGroupPhoto(offerId);
   crossMatch(offerId);
@@ -198,7 +196,7 @@ export async function fillStorePhoto(offerId) {
   // Amazon: a foto sai direto pelo código do produto (ASIN), sem abrir a página
   const asin = o.store === 'amazon' && amazonAsin(o.product_url);
   if (asin) {
-    db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(`https://m.media-amazon.com/images/P/${asin}.01._SL500_.jpg`, offerId);
+    db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(amazonImage(asin), offerId);
     dropGroupPhoto(offerId);
     return;
   }
@@ -250,7 +248,7 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
     }
     // A foto da lista (colagem) fica só para mostrar no Feed; não é usada para publicar (veja photoPolicy)
     const created = ids.filter((x) => !db.prepare('SELECT image_path FROM offers WHERE id = ?').get(x)?.image_path);
-    if (created.length && getMedia && mediaType === 'image') {
+    if (created.length && getMedia && mediaType === 'image' && getConfig().images?.groupPhoto === 'usar') {
       try {
         const buf = await getMedia();
         if (buf && buf.length < 5 * 1024 * 1024) {
@@ -271,10 +269,13 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
   const id = insertGroupOffer({ source, sourceName, text, p });
   if (!id.created) return id.id;
 
-  if (getMedia && mediaType === 'image') {
+  // Foto do post: só a da prévia de link direto da loja (é a foto da própria loja, em boa qualidade).
+  // Foto enviada pelo grupo (com logo/faixa deles) não é guardada, a não ser que você escolha usar.
+  const useGroup = getConfig().images?.groupPhoto === 'usar';
+  if (getMedia && mediaType === 'image' && (storePreview || useGroup)) {
     try {
       const buf = await getMedia();
-      if (buf && buf.length < 5 * 1024 * 1024) {
+      if (buf && buf.length > 15000 && buf.length < 5 * 1024 * 1024) { // miniatura pequena (borrada) não serve
         const file = `${id.id}.jpg`;
         fs.writeFileSync(path.join(IMAGES_DIR, file), buf);
         db.prepare('UPDATE offers SET image_path = ?, photo_ok = ? WHERE id = ?').run(file, storePreview ? 1 : 0, id.id);
@@ -367,10 +368,11 @@ export function recategorizeOld() {
 
 // Ofertas da Amazon antigas sem foto: preenche pela foto do ASIN (não abre página nenhuma)
 export function backfillAmazonPhotos() {
+  db.prepare("UPDATE offers SET image_url = REPLACE(image_url, '._SL500_.', '._SL1000_.') WHERE image_url LIKE '%m.media-amazon.com/images/P/%._SL500_.%'").run();
   const rows = db.prepare("SELECT id, product_url FROM offers WHERE store = 'amazon' AND image_url IS NULL AND product_url IS NOT NULL").all();
   for (const r of rows) {
     const asin = amazonAsin(r.product_url);
-    if (asin) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(`https://m.media-amazon.com/images/P/${asin}.01._SL500_.jpg`, r.id);
+    if (asin) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(amazonImage(asin), r.id);
   }
   return rows.length;
 }
@@ -380,16 +382,17 @@ export function crossMatchAll() {
   return rows.reduce((n, r) => n + crossMatch(r.id), 0);
 }
 
-// Ofertas antigas que vieram com link direto da loja: libera a foto do post para publicar
-export function backfillPhotoOk() {
-  const rows = db.prepare("SELECT id, original_url FROM offers WHERE source = 'grupo' AND COALESCE(photo_ok,0) = 0 AND product_url IS NOT NULL AND image_path IS NOT NULL").all();
-  let n = 0;
+// Uma vez: apaga as fotos de grupo guardadas antes (com logo/faixa de outros grupos). Fica só a foto da loja.
+export function resetGroupPhotos() {
+  const cfg = getConfig();
+  if (cfg.images?.groupPhoto === 'usar') return 0;
+  const rows = db.prepare("SELECT id, image_path FROM offers WHERE source = 'grupo' AND image_path IS NOT NULL").all();
   for (const r of rows) {
-    const urls = JSON.parse(r.original_url || '[]');
-    if (urls.length && urls.every((u) => { try { const h = new URL(u).hostname; return detectStore(u) || /meli\.la|amzn|link\.amazon|shope|aliexpress/.test(h); } catch { return false; } })) {
-      db.prepare('UPDATE offers SET photo_ok = 1 WHERE id = ?').run(r.id);
-      n++;
-    }
+    db.prepare('UPDATE offers SET image_path = NULL, photo_ok = 0 WHERE id = ?').run(r.id);
+    if (!db.prepare('SELECT 1 FROM offers WHERE image_path = ?').get(r.image_path)) fs.rm(path.join(IMAGES_DIR, r.image_path), { force: true }, () => {});
   }
-  return n;
+  return rows.length;
 }
+
+// Amazon: foto grande pelo código do produto
+export const amazonImage = (asin) => `https://m.media-amazon.com/images/P/${asin}.01._SL1000_.jpg`;

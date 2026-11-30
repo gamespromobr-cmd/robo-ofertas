@@ -39,6 +39,9 @@ async function tick() {
     badge(items.length ? String(items.length) : '');
     for (const it of items.slice(0, MAX_POR_RODADA)) await resolveOne(it);
     if (items.length) badge('');
+    // Fotos que faltam: lê a página do produto (sem abrir janela) e pega a foto principal (og:image)
+    const { items: fotos = [] } = await api('photos');
+    for (const f of fotos) await photoOne(f);
   } catch (e) {
     console.warn('[robo]', e.message);
     badge('!', '#F87171');
@@ -80,6 +83,19 @@ async function resolveOne(it) {
     if (win) chrome.windows.remove(win.id).catch(() => {});
   }
   await api('resolved', result).catch(() => {});
+}
+
+async function photoOne(f) {
+  let image = '';
+  try {
+    const r = await fetch(f.url, { credentials: 'include', redirect: 'follow' });
+    const html = (await r.text()).slice(0, 800000);
+    const m = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+    image = m ? m[1].replace(/&amp;/g, '&') : '';
+  } catch (e) {
+    console.warn('[robo] foto', f.url, e.message);
+  }
+  await api('photo', { id: f.id, image }).catch(() => {});
 }
 
 function waitForStore(tabId, ms) {

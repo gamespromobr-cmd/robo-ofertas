@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Games Promo – Robô de Ofertas",
   "description": "Abre os links encurtados das ofertas no seu Chrome e manda o link da loja para o seu robô trocar pelo seu link de afiliado.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "permissions": ["alarms", "tabs", "scripting"],
   "host_permissions": [
     "__ROBO_ORIGIN__/*",
