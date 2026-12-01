@@ -25,7 +25,13 @@ export async function checkAll(wa) {
   const mlCookie = normalizeCookie(c.mercadolivre?.cookie);
   if (!mlCookie) set('Mercado Livre', null, c.mercadolivre?.sampleLink ? 'sem sessão: links saem no formato compacto, sem meli.la e sem fotos' : 'não configurado');
   else {
-    try { await fetchHubPage(mlCookie, 0); set('Mercado Livre', true, 'sessão ativa (meli.la e fotos funcionando)'); }
+    try {
+      const was = conn['Mercado Livre']?.ok;
+      await fetchHubPage(mlCookie, 0);
+      set('Mercado Livre', true, 'sessão ativa (meli.la e fotos funcionando)');
+      // A sessão voltou: busca na hora as fotos que ficaram faltando
+      if (was !== true) import('./photos.js').then((m) => { m.retryMlPhotos(); return m.fillMlPhotos(40); }).catch(() => {});
+    }
     catch (e) { set('Mercado Livre', false, e.message); }
   }
   const api = mlApiStatus();

@@ -87,10 +87,17 @@ export async function fillMlPhotos(limit = 10) {
   return ok;
 }
 
+// Ofertas do ML que ficaram sem foto (ex.: a sessão estava caída quando chegaram) ganham novas tentativas
+export function retryMlPhotos() {
+  return db.prepare(`UPDATE offers SET srv_photo_tries = 0 WHERE store = 'mercadolivre' AND image_url IS NULL AND product_url IS NOT NULL
+      AND COALESCE(srv_photo_tries, 0) >= 3 AND created_at > ?`).run(Date.now() - 72 * 3600000).changes;
+}
+
 export class PhotoRunner {
   start() {
     const run = () => fillMlPhotos().catch((e) => console.error('[fotos]', e.message));
-    setTimeout(run, 30000);
+    setTimeout(() => { retryMlPhotos(); run(); }, 30000);
     setInterval(run, 5 * 60000).unref();
+    setInterval(retryMlPhotos, 3 * 3600000).unref();
   }
 }

@@ -41,7 +41,7 @@ const DEFAULT_CONFIG = {
   mlHub: { enabled: true, intervalMin: 30, pages: 3 }, // Produtos selecionados do ML no Feed
   extQueueHours: 12, // ofertas travadas esperam a extensão por até X horas
   smartLink: { enabled: false, groups: [], limit: 1000, warnPct: 90, fallback: '' },
-  siteDaily: { enabled: true, perStore: { amazon: 5, mercadolivre: 5, shopee: 5 }, startHour: 8, endHour: 22, minDiscount: 0 },
+  siteDaily: { enabled: true, perStore: { amazon: 5, mercadolivre: 5, shopee: 5 }, slots: [12, 19], minDiscount: 0, fillOthers: true },
   feedAllGroups: true, // Feed lê todos os grupos em que o número não é admin
   feedExclude: [], // grupos que não entram no Feed mesmo com "todos" ligado
   // Envio

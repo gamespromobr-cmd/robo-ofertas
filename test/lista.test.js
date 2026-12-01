@@ -217,7 +217,7 @@ test('ofertas do dia no site: só ofertas completas, uma por loja por rodada, re
   const site = await import('../src/siteauto.js');
   const wp = await import('../src/wp.js');
   saveConfig({ ...getConfig(), wordpress: { enabled: true, url: 'https://site.test', user: 'u', appPassword: 'p p', status: 'publish', metaMap: '{}' },
-    siteDaily: { enabled: true, perStore: { amazon: 2, mercadolivre: 0, shopee: 0 }, startHour: 0, endHour: 24 },
+    siteDaily: { enabled: true, perStore: { amazon: 2, mercadolivre: 0, shopee: 0 }, slots: [0] },
     credentials: { ...getConfig().credentials, amazon: { tag: 'gp-20' } } });
   const now = Date.now();
   const ins = (title, img, price) => db.prepare(`INSERT INTO offers (created_at, updated_at, source, title, store, price, status, product_url, image_url, affiliate_url, discount)
@@ -235,10 +235,12 @@ test('ofertas do dia no site: só ofertas completas, uma por loja por rodada, re
     throw new Error('inesperado ' + u);
   };
   try {
-    assert.equal(await site.runSiteDaily(), 1);
-    assert.equal(posts[0].title, 'Controle DualSense Branco PS5');
-    assert.match(posts[0].excerpt, /R\$ 379,90 \(30% OFF\) na Amazon/);
-    assert.equal(posts[0].featured_media, 7);
+    const n = await site.runSiteDaily();
+    assert.ok(n >= 1 && n <= 2); // cota 2 da Amazon sai toda no horário
+    const p = posts.find((x) => x.title === 'Controle DualSense Branco PS5');
+    assert.match(p.excerpt, /R\$ 379,90 \(30% OFF\) na Amazon/);
+    assert.equal(p.featured_media, 7);
+    assert.ok(!posts.some((x) => x.title === 'Produto sem foto nenhuma'));
     assert.equal(db.prepare('SELECT wp_post_id FROM offers WHERE id = ?').get(semFoto).wp_post_id, null);
     assert.ok(db.prepare('SELECT wp_posted_at FROM offers WHERE id = ?').get(comFoto).wp_posted_at);
   } finally { globalThis.fetch = orig; }
@@ -327,4 +329,14 @@ test('link de "resgate o cupom" não vira o link do produto, e oferta com preço
   assert.deepEqual(p.urls.map((u) => u.url), ['https://desconto.games/ykQccdV']);
   assert.deepEqual(p.couponUrls, ['https://desconto.games/Vcyx9Cb']);
   assert.equal(detectCampaign(t), null);
+});
+
+test('site: cota do dia dividida entre 12h e 19h', async () => {
+  const { allowedNow } = await import('../src/siteauto.js');
+  const cfg = { slots: [12, 19] };
+  assert.equal(allowedNow(5, cfg, 11.9), 0);
+  assert.equal(allowedNow(5, cfg, 12.1), 3);
+  assert.equal(allowedNow(5, cfg, 18), 3);
+  assert.equal(allowedNow(5, cfg, 19.5), 5);
+  assert.equal(allowedNow(15, cfg, 12), 8);
 });

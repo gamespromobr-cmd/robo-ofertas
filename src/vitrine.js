@@ -84,9 +84,10 @@ export function vitrineRouter(base) {
   // com o WordPress ligado, manda o visitante para lá.
   r.use((req, res, next) => {
     res.set('X-Robots-Tag', 'noindex, follow');
+    // /vitrine foi desativada: tudo vai para a página oficial /ofertas do site (só as fotos continuam servidas)
     const w = getConfig().wordpress || {};
-    if (w.enabled && w.url && !req.path.startsWith('/img/')) {
-      return res.redirect(302, w.url.replace(/\/$/, '') + (w.offersPath || '/ofertas/'));
+    if (!req.path.startsWith('/img/')) {
+      return res.redirect(301, (w.url || 'https://www.gamespromo.com.br').replace(/\/$/, '') + (w.offersPath || '/ofertas/'));
     }
     next();
   });

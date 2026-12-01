@@ -957,9 +957,9 @@ function pConfig() {
       <p class="muted">Automático: o robô escolhe as melhores ofertas de cada loja (selo de preço e maior desconto) e publica no site, espalhadas entre o horário de início e fim. Só entram ofertas completas: foto da loja, preço, descrição e o seu link de afiliado.</p>
       <label class="inline"><input type="checkbox" id="sd-on" ${(S.cfg.siteDaily?.enabled ?? true) ? 'checked' : ''}> Ligado</label>
       <div class="row">${[['amazon', 'Amazon'], ['mercadolivre', 'Mercado Livre'], ['shopee', 'Shopee']].map(([k, n]) => `<div><label>${n} por dia</label><input type="number" min="0" max="50" id="sd-${k}" value="${S.cfg.siteDaily?.perStore?.[k] ?? 5}"></div>`).join('')}</div>
-      <div class="row"><div><label>Começa às (h)</label><input type="number" min="0" max="23" id="sd-start" value="${S.cfg.siteDaily?.startHour ?? 8}"></div><div><label>Termina às (h)</label><input type="number" min="1" max="24" id="sd-end" value="${S.cfg.siteDaily?.endHour ?? 22}"></div><div><label>Desconto mínimo (%)</label><input type="number" min="0" max="90" id="sd-disc" value="${S.cfg.siteDaily?.minDiscount ?? 0}"></div></div>
+      <div class="row"><div><label>Horários (Brasília), separados por vírgula</label><input type="text" id="sd-slots" value="${esc((S.cfg.siteDaily?.slots || [12, 19]).join(', '))}" placeholder="12, 19"></div><div><label>Desconto mínimo (%)</label><input type="number" min="0" max="90" id="sd-disc" value="${S.cfg.siteDaily?.minDiscount ?? 0}"></div></div>
       <div id="sd-status" class="muted">Carregando…</div>
-      <div class="btns"><button class="btn sec" onclick="siteDailyRun(this)">Publicar a próxima agora</button></div></div>
+      <div class="btns"><button class="btn sec" onclick="siteDailyRun(this)">Publicar o que falta do horário agora</button></div></div>
      <div class="card"><h2>Publicar no WordPress</h2><label class="inline"><input type="checkbox" id="w-on" ${w.enabled ? 'checked' : ''}> Ligado</label>
       <div class="row"><div><label>Endereço do site</label><input type="url" id="w-url" value="${esc(w.url)}"></div><div><label>Usuário</label><input type="text" id="w-user" value="${esc(w.user)}" placeholder="gp-editor"></div></div>
       <label>Senha de aplicativo</label><input type="password" id="w-pass" value="${esc(w.appPassword)}" autocomplete="off"><p class="muted">WordPress → Usuários → Perfil → Senhas de aplicativo → nome "robo".</p>
@@ -987,7 +987,7 @@ async function saveConfigTab() {
   if (cfgTab === 'encurtador') S.cfg.profile.shortBase = (val('#s-short') || '').replace(/\/$/, '');
   if (cfgTab === 'wordpress') S.cfg.wordpress = { enabled: $('#w-on').checked, url: val('#w-url'), user: val('#w-user'), appPassword: val('#w-pass'), status: val('#w-status'), metaMap: $('#w-meta').value, auto: $('#w-auto').checked };
     const sd = S.cfg.siteDaily || {};
-    S.cfg.siteDaily = { ...sd, enabled: $('#sd-on').checked, startHour: Number($('#sd-start').value) || 8, endHour: Number($('#sd-end').value) || 22, minDiscount: Number($('#sd-disc').value) || 0, perStore: { amazon: Number($('#sd-amazon').value) || 0, mercadolivre: Number($('#sd-mercadolivre').value) || 0, shopee: Number($('#sd-shopee').value) || 0 } };
+    S.cfg.siteDaily = { ...sd, enabled: $('#sd-on').checked, slots: ($('#sd-slots').value.match(/\d{1,2}/g) || ['12', '19']).map(Number).filter((h) => h >= 0 && h < 24), minDiscount: Number($('#sd-disc').value) || 0, perStore: { amazon: Number($('#sd-amazon').value) || 0, mercadolivre: Number($('#sd-mercadolivre').value) || 0, shopee: Number($('#sd-shopee').value) || 0 } };
   if (cfgTab === 'prefs') { S.cfg.alerts = { phone: val('#al-phone'), mlSession: $('#al-ml').checked, queueFailures: $('#al-q').checked }; Object.assign(S.cfg.sending, { minDelaySec: Number(val('#s-min')), maxDelaySec: Number(val('#s-max')) }); }
   await saveCfg();
 }
