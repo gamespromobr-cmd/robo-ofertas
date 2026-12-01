@@ -35,6 +35,20 @@ async function uploadImage(a, offer) {
     if (!r.ok) return null;
     buf = Buffer.from(await r.arrayBuffer());
   } else return null;
+  if (buf.length < 3000) return null; // imagem vazia / 1x1
+  // Foto grande da loja (até 2500 px): reduz para 1200 px antes de mandar para o site
+  try {
+    const { createCanvas, loadImage } = await import('@napi-rs/canvas');
+    const img = await loadImage(buf);
+    if (img.width < 200) return null;
+    const s = Math.min(1, 1200 / Math.max(img.width, img.height));
+    const c = createCanvas(Math.round(img.width * s), Math.round(img.height * s));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    buf = await c.encode('jpeg', 85);
+  } catch { /* manda como veio */ }
   const media = await wpFetch(a, '/media', {
     method: 'POST',
     headers: { 'content-type': 'image/jpeg', 'content-disposition': `attachment; filename="oferta-${offer.id}.jpg"` },
@@ -55,6 +69,14 @@ export function describe(offer, storeLabel, brl) {
   if (offer.free_shipping) parts.push('Frete grátis');
   if (offer.coupon) parts.push(`Cupom: ${offer.coupon}`);
   return parts.join(' · ');
+}
+
+export const wpState = { metaOk: null };
+
+// Tira do site (vai para a lixeira do WordPress, dá para restaurar por lá)
+export async function trashWordpressPost(postId) {
+  const a = auth(getConfig());
+  await wpFetch(a, `/oferta/${postId}`, { method: 'DELETE' });
 }
 
 export async function publishToWordpress(offer, affiliateUrl, publicUrl) {
@@ -80,19 +102,21 @@ export async function publishToWordpress(offer, affiliateUrl, publicUrl) {
     for (const [k, v] of Object.entries(map)) meta[k] = String(v).replace(/\{(\w+)\}/g, (m, n) => vars[n] ?? '');
   } catch { /* mapa inválido: segue sem meta */ }
   const [featured, loja] = await Promise.all([uploadImage(a, offer).catch(() => null), lojaTerm(a, storeLabel(offer.store)).catch(() => null)]);
-  const post = await wpFetch(a, '/oferta', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      title: offer.title,
-      status: a.w.status || 'publish',
-      excerpt: describe(offer, storeLabel, brl),
-      content: `<p>${esc(describe(offer, storeLabel, brl))}</p><p><a href="${publicUrl}" rel="nofollow sponsored noopener" target="_blank">Ver oferta na ${storeLabel(offer.store)}</a></p><p><small>Preço e disponibilidade conferidos na hora da publicação e podem mudar a qualquer momento.</small></p>`,
-      featured_media: featured || undefined,
-      loja: loja ? [loja] : undefined,
-      meta,
-    }),
-  });
+  const body = {
+    title: offer.title,
+    status: a.w.status || 'publish',
+    excerpt: describe(offer, storeLabel, brl),
+    content: `<p>${esc(describe(offer, storeLabel, brl))}</p><p><a href="${publicUrl}" rel="nofollow sponsored noopener" target="_blank">Ver oferta na ${storeLabel(offer.store)}</a></p><p><small>Preço e disponibilidade conferidos na hora da publicação e podem mudar a qualquer momento.</small></p>`,
+    featured_media: featured || undefined,
+    loja: loja ? [loja] : undefined,
+    meta,
+  };
+  // Já está no site: atualiza o mesmo post (preço, link, foto)
+  const existing = offer.wp_post_id > 0 ? offer.wp_post_id : null;
+  const post = await wpFetch(a, existing ? `/oferta/${existing}` : '/oferta', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  // O tema só mostra preço e botão se os campos foram gravados: confere
+  if (post.meta && !post.meta.gp_preco && meta.gp_preco) db.prepare("UPDATE offers SET resolve_note = COALESCE(resolve_note,'') || ' · site: o WordPress não gravou o preço (campos do tema fechados para a API)' WHERE id = ?").run(offer.id);
+  wpState.metaOk = !!(post.meta && post.meta.gp_preco);
   db.prepare('UPDATE offers SET wp_post_id = ?, wp_link = ? WHERE id = ?').run(post.id, post.link, offer.id);
   return { id: post.id, link: post.link };
 }

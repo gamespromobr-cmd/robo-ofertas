@@ -523,7 +523,8 @@ export function recategorizeOld() {
 
 // Ofertas da Amazon antigas sem foto: preenche pela foto do ASIN (não abre página nenhuma)
 export function backfillAmazonPhotos() {
-  db.prepare("UPDATE offers SET image_url = REPLACE(image_url, '._SL500_.', '._SL1000_.') WHERE image_url LIKE '%m.media-amazon.com/images/P/%._SL500_.%'").run();
+  db.prepare("UPDATE offers SET image_url = REPLACE(REPLACE(image_url, '._SL500_.', '._SCRMZZZZZZ_.'), '._SL1000_.', '._SCRMZZZZZZ_.') WHERE image_url LIKE '%m.media-amazon.com/images/P/%._SL%'").run();
+  db.prepare("UPDATE resolved_links SET image_url = REPLACE(image_url, '._SL1000_.', '._SCRMZZZZZZ_.') WHERE image_url LIKE '%m.media-amazon.com/images/P/%._SL1000_.%'").run();
   const rows = db.prepare("SELECT id, product_url FROM offers WHERE store = 'amazon' AND image_url IS NULL AND product_url IS NOT NULL").all();
   for (const r of rows) {
     const asin = amazonAsin(r.product_url);
@@ -549,5 +550,6 @@ export function resetGroupPhotos() {
   return rows.length;
 }
 
-// Amazon: foto grande pelo código do produto
-export const amazonImage = (asin) => `https://m.media-amazon.com/images/P/${asin}.01._SL1000_.jpg`;
+// Amazon: foto em alta pelo código do produto. (O formato antigo ._SL1000_ devolvia só 160 px, por isso a foto
+// saía pequena na arte; ._SCRMZZZZZZ_ devolve a foto original da loja, 1000 a 2500 px.)
+export const amazonImage = (asin) => `https://m.media-amazon.com/images/P/${asin}.01._SCRMZZZZZZ_.jpg`;

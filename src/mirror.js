@@ -8,9 +8,11 @@ import {
 import { convertLink, awinDomains, detectStore, isShortener, amazonAsin } from './links.js';
 import { amazonImage, rememberedFinal } from './feed.js';
 import { renderArt, renderCollage, renderCampaign } from './art.js';
-import { detectCampaign } from './parse.js';
+import { detectCampaign, splitMultiOffer } from './parse.js';
 import { fetchProductInfo } from './search.js';
 import { publicLink } from './publish.js';
+
+const FAIL = '\u0000falhou\u0000';
 
 export const DEFAULT_MIRROR = {
   id: '',
@@ -94,9 +96,18 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
       const store = detectStore(u.url) || (isShortener(u.url) ? 'encurtador' : null);
       if (store && !m.dropFailed) return { ok: false, reason: `falha ao converter ${u.url}: ${e.message}` };
       // Link que não deu para abrir: some da mensagem (pode ser link de afiliado de outro grupo)
-      replacement = '';
+      replacement = FAIL;
     }
     out = out.slice(0, u.index) + replacement + out.slice(u.index + u.raw.length);
+  }
+
+  // Post com várias versões/produtos (PS4 👉 link / R$ ...): a versão cujo link não abriu sai inteira
+  // (rótulo, link e preço), em vez de ficar "PS4 👉" sem link
+  if (out.includes(FAIL)) {
+    if (splitMultiOffer(text)) {
+      out = out.split(/\n[ \t]*\n/).filter((b) => !(b.includes(FAIL) && !/https?:\/\//.test(b.replaceAll(FAIL, '')))).join('\n\n');
+    }
+    out = out.split('\n').filter((l) => !(l.includes(FAIL) && !/https?:\/\//.test(l) && l.replaceAll(FAIL, '').replace(/[👉➡️🔗:\s-]/gu, '').length < 3)).join('\n').replaceAll(FAIL, '');
   }
 
   if (m.onlyStoreLinks && converted === 0) return { ok: false, reason: 'sem link das lojas escolhidas' };
@@ -283,6 +294,13 @@ export class Mirrorer {
       await new Promise((r) => setTimeout(r, wait));
     }
     if (sentTo.length) {
+      // As ofertas do Feed com esses produtos contam como "já foram para o grupo" (é o que pode ir para o site)
+      try {
+        const { db } = await import('./db.js');
+        for (const k of (built.productKeys || []).filter(Boolean)) {
+          db.prepare('UPDATE offers SET published_count = published_count + 1, last_published_at = ? WHERE product_key = ? AND created_at > ?').run(Date.now(), k, Date.now() - 48 * 3600000);
+        }
+      } catch { /* só marcação */ }
       addHistory({ mirror: m.name, status: 'enviada', preview: built.text.slice(0, 200), links: built.links, targets: sentTo });
     }
   }

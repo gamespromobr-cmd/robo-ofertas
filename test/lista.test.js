@@ -220,8 +220,8 @@ test('ofertas do dia no site: só ofertas completas, uma por loja por rodada, re
     siteDaily: { enabled: true, perStore: { amazon: 2, mercadolivre: 0, shopee: 0 }, slots: [0] },
     credentials: { ...getConfig().credentials, amazon: { tag: 'gp-20' } } });
   const now = Date.now();
-  const ins = (title, img, price) => db.prepare(`INSERT INTO offers (created_at, updated_at, source, title, store, price, status, product_url, image_url, affiliate_url, discount)
-    VALUES (?, ?, 'manual', ?, 'amazon', ?, 'ok', 'https://www.amazon.com.br/dp/B0SITE0001', ?, 'https://www.amazon.com.br/dp/B0SITE0001?tag=gp-20', 30)`).run(now, now, title, price, img).lastInsertRowid;
+  const ins = (title, img, price) => db.prepare(`INSERT INTO offers (created_at, updated_at, source, title, store, price, status, product_url, image_url, affiliate_url, discount, published_count)
+    VALUES (?, ?, 'manual', ?, 'amazon', ?, 'ok', 'https://www.amazon.com.br/dp/B0SITE0001', ?, 'https://www.amazon.com.br/dp/B0SITE0001?tag=gp-20', 30, 1)`).run(now, now, title, price, img).lastInsertRowid;
   const semFoto = ins('Produto sem foto nenhuma', null, 100);
   const comFoto = ins('Controle DualSense Branco PS5', 'https://m.media-amazon.com/images/P/B0SITE0001.01._SL1000_.jpg', 379.9);
   const orig = globalThis.fetch;
@@ -339,4 +339,22 @@ test('site: cota do dia dividida entre 12h e 19h', async () => {
   assert.equal(allowedNow(5, cfg, 18), 3);
   assert.equal(allowedNow(5, cfg, 19.5), 5);
   assert.equal(allowedNow(15, cfg, 12), 8);
+});
+
+test('espelho: versão com link que não abre sai inteira (rótulo, link e preço)', async () => {
+  const { buildOffer } = await import('../src/mirror.js');
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (u) => {
+    u = String(u);
+    if (u.includes('amzn.to')) return new Response('', { status: 301, headers: { location: 'https://www.amazon.com.br/dp/B086BT95SH' } });
+    if (u.includes('desconto.games')) return new Response('<title>Just a moment...</title>', { status: 403 });
+    return new Response('', { status: 200 });
+  };
+  try {
+    const t = '*Franquia Ghost Of Tsushima - PlayStation (Amazon)*\n\nPS4 👉 https://amzn.to/x1\nR$ 59,90 em até 2x\n\nVersão do Diretor\nPS4 👉 https://desconto.games/6sXyu8F\nR$ 97,90 em até 4x\n\nPS5  👉 https://desconto.games/ys92ADb\nR$ 157,17 em até 6x';
+    const r = await buildOffer(t, { stores: ['amazon'], sites: 'remove' }, { ...getConfig(), credentials: { ...getConfig().credentials, amazon: { tag: 'gp-20' } } });
+    assert.equal(r.ok, true);
+    assert.match(r.text, /PS4 👉 https?:\/\/\S+\nR\$ 59,90/);
+    assert.doesNotMatch(r.text, /97,90|157,17|Versão do Diretor|desconto\.games/);
+  } finally { globalThis.fetch = orig; }
 });

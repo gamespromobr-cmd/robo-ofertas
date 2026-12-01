@@ -343,6 +343,27 @@ async function siteDailyStatusLoad() {
       'Hoje: ' + Object.entries(r.stores).map(([k, v]) => `${store(k)} ${v.done}/${v.quota}`).join(' · ');
   } catch (e) { el.textContent = e.message; }
 }
+async function siteStraysLoad() {
+  const el = $('#sd-strays'); if (!el) return;
+  try {
+    const r = await api('site/strays');
+    el.innerHTML = (r.metaOk === false ? `<p class="tag bad" style="display:block;white-space:normal;padding:8px">O site está recebendo as ofertas, mas o WordPress não grava o preço, o link e as parcelas (o tipo "Oferta" do tema não aceita esses campos pela API). Falta um ajuste de uma linha no site; veja a mensagem do Claude.</p>` : '')
+      + (r.items.length ? `<p><b>${r.items.length} oferta(s) no site que nunca foram para o grupo</b> (entraram antes do filtro): ${r.items.slice(0, 6).map((o) => esc(o.title.slice(0, 40))).join(' · ')}${r.items.length > 6 ? '…' : ''}</p>
+        <div class="btns"><button class="btn sec" onclick="siteStraysTrash(this, ${r.items.length})">Tirar essas do site (lixeira do WordPress)</button></div>` : '')
+      + `<div class="btns"><button class="btn ghost sm" onclick="siteResync(this)">Atualizar no site as ofertas que já estão lá (preço, link, foto)</button></div>`;
+  } catch (e) { el.textContent = ''; }
+}
+async function siteStraysTrash(b, n) {
+  if (!confirm(`Mandar ${n} oferta(s) para a lixeira do WordPress? Dá para restaurar por lá (Ofertas → Lixeira) por 30 dias.`)) return;
+  b.disabled = true;
+  await guard(async () => { const r = await api('site/strays/trash', {}); toast(`${r.trashed} oferta(s) tiradas do site ✔`); siteStraysLoad(); });
+  b.disabled = false;
+}
+async function siteResync(b) {
+  b.disabled = true; b.textContent = 'Atualizando…';
+  await guard(async () => { const r = await api('site/resync', {}); toast(r.metaOk === false ? `${r.updated} atualizadas, mas o site ainda não grava preço/link (falta o ajuste no WordPress)` : `${r.updated} oferta(s) atualizadas no site ✔`, r.metaOk === false); siteStraysLoad(); });
+  b.disabled = false; b.textContent = 'Atualizar no site as ofertas que já estão lá (preço, link, foto)';
+}
 async function siteDailyRun(b) { b.disabled = true; await guard(async () => { const r = await api('site-daily/run', {}); toast(r.posted ? `${r.posted} oferta(s) publicada(s) no site ✔` : 'Nada para publicar agora (cota do horário já cumprida, sem oferta completa ou WordPress desligado)', !r.posted); siteDailyStatusLoad(); }); b.disabled = false; }
 async function saveSmartLink() {
   const groups = pickedGroups('sl-groups').filter((j) => !j.startsWith('list:'));
@@ -959,6 +980,8 @@ function pConfig() {
       <div class="row">${[['amazon', 'Amazon'], ['mercadolivre', 'Mercado Livre'], ['shopee', 'Shopee']].map(([k, n]) => `<div><label>${n} por dia</label><input type="number" min="0" max="50" id="sd-${k}" value="${S.cfg.siteDaily?.perStore?.[k] ?? 5}"></div>`).join('')}</div>
       <div class="row"><div><label>Horários (Brasília), separados por vírgula</label><input type="text" id="sd-slots" value="${esc((S.cfg.siteDaily?.slots || [12, 19]).join(', '))}" placeholder="12, 19"></div><div><label>Desconto mínimo (%)</label><input type="number" min="0" max="90" id="sd-disc" value="${S.cfg.siteDaily?.minDiscount ?? 0}"></div></div>
       <div id="sd-status" class="muted">Carregando…</div>
+      <p class="muted">Só vão para o site ofertas que <b>já foram publicadas no grupo</b> (pelo Feed, pelo divulgador automático ou pelo espelhamento).</p>
+      <div id="sd-strays"></div>
       <div class="btns"><button class="btn sec" onclick="siteDailyRun(this)">Publicar o que falta do horário agora</button></div></div>
      <div class="card"><h2>Publicar no WordPress</h2><label class="inline"><input type="checkbox" id="w-on" ${w.enabled ? 'checked' : ''}> Ligado</label>
       <div class="row"><div><label>Endereço do site</label><input type="url" id="w-url" value="${esc(w.url)}"></div><div><label>Usuário</label><input type="text" id="w-user" value="${esc(w.user)}" placeholder="gp-editor"></div></div>
@@ -975,7 +998,7 @@ function pConfig() {
     seguranca: `<div class="card"><h2>Senha do painel</h2><label>Senha atual</label><input type="password" id="pw-cur" autocomplete="current-password"><label>Senha nova (mín. 10 caracteres)</label><input type="password" id="pw-new" autocomplete="new-password">
       <div class="btns"><button class="btn" onclick="changePw()">Trocar senha</button></div><p class="muted">Depois de trocar, você precisa entrar de novo.</p></div>`,
   }[cfgTab];
-  if (cfgTab === 'wordpress') setTimeout(siteDailyStatusLoad, 50);
+  if (cfgTab === 'wordpress') setTimeout(() => { siteDailyStatusLoad(); siteStraysLoad(); }, 50);
   return head + body + (cfgTab !== 'seguranca' ? '<div class="btns"><button class="btn" onclick="saveConfigTab()">Salvar</button></div>' : '');
 }
 async function saveConfigTab() {

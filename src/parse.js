@@ -67,8 +67,9 @@ export function parseOfferText(text) {
   const lines = noLinks.split('\n').map((l) => l.trim()).filter(Boolean);
 
   // Título: primeira linha em *negrito*, senão a primeira linha "de verdade"
-  let titleLine = lines.find((l) => /^\*[^*]{6,}\*/.test(stripEmoji(l)) && !/^\*?\s*(r\$|cupom)/i.test(stripEmoji(l).replace(/^\*/, '')));
-  if (!titleLine) titleLine = lines.find((l) => stripEmoji(l).length >= 8 && !NOISE_LINE.test(stripEmoji(l)) && !/R\$\s?\d/.test(l));
+  const hype = (l) => HYPE_LINE.test(stripEmoji(l).replace(/[*_~]/g, '').trim());
+  let titleLine = lines.find((l) => /^\*[^*]{6,}\*/.test(stripEmoji(l)) && !hype(l) && !/^\*?\s*(r\$|cupom)/i.test(stripEmoji(l).replace(/^\*/, '')));
+  if (!titleLine) titleLine = lines.find((l) => stripEmoji(l).length >= 8 && !hype(l) && !NOISE_LINE.test(stripEmoji(l)) && !/R\$\s?\d/.test(l));
   let title = titleLine ? stripEmoji(titleLine).replace(/[*_~]/g, '').trim() : null;
 
   // Loja entre parênteses no fim do título: "Monitor X - (KaBuM!)"
@@ -206,6 +207,8 @@ function storeHeader(line) {
  * Divide uma mensagem com vários produtos em itens. Devolve null quando é uma oferta só.
  * { title, items: [{ label, store, text }] }
  */
+const HYPE_LINE = /^(ainda (est[aá]|t[aá]) dispon[ií]vel|voltou|corre+|aproveita|baixou|imperd[ií]vel|olha (isso|s[oó])|bora|urgente|rel[aâ]mpago|[uú]ltimas unidades|pre[cç]o caiu|caiu|achado|chegou|novidade|oferta)[!.\s]*$/i;
+
 export function splitMultiOffer(text) {
   if (!text) return null;
   const urls = extractUrls(text).filter((u) => !IGNORE_URL.test(u.url));
@@ -264,7 +267,10 @@ export function splitMultiOffer(text) {
   close();
   if (items.length < 2) return null;
 
-  let title = header.map(cleanLabel).filter(Boolean)[0] || '';
+  // Título: pula frases de chamada ("Ainda está disponível!!", "Voltou!", "Corre!") e prefere a linha em negrito
+  const hdr = header.filter((l) => !HYPE_LINE.test(stripEmoji(l).replace(/[*_~]/g, '').trim()));
+  let title = (hdr.find((l) => /^\*[^*]{6,}\*/.test(stripEmoji(l))) ? cleanLabel(hdr.find((l) => /^\*[^*]{6,}\*/.test(stripEmoji(l)))) : null)
+    || hdr.map(cleanLabel).filter(Boolean)[0] || header.map(cleanLabel).filter(Boolean)[0] || '';
   const headerStore = storeFromText((title.match(/\(([^()]{2,30})\)\s*$/) || [])[1] || '');
   title = title.replace(/[-–|]?\s*\(([^()]{2,30})\)\s*$/, '').trim();
   return {

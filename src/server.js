@@ -11,7 +11,8 @@ import { buildOffer, DEFAULT_MIRROR } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener, blockedHosts } from './links.js';
 import { db, IMAGES_DIR, logEvent } from './db.js';
 import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto, crossMatch, rememberLink } from './feed.js';
-import { ensureAffiliate, publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy } from './publish.js';
+import { ensureAffiliate, publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy, publicLink } from './publish.js';
+import { publishToWordpress, trashWordpressPost, wpState } from './wp.js';
 import { listAutomations, saveAutomation, previewAutomation, DEFAULT_AUTOMATION } from './automations.js';
 import { fetchProductInfo, searchShopee } from './search.js';
 import { CATEGORY_NAMES } from './parse.js';
@@ -415,6 +416,25 @@ export function createServer({ wa }) {
   r.post('/api/connections/check', h(async () => checkAll(wa)));
   r.get('/api/site-daily', h(() => siteDailyStatus()));
   r.post('/api/site-daily/run', h(async () => ({ posted: await runSiteDaily() })));
+  // Ofertas que estão no site sem nunca terem ido para o grupo (entraram antes do filtro)
+  const strays = () => db.prepare('SELECT id, title, wp_post_id FROM offers WHERE wp_post_id > 0 AND COALESCE(published_count, 0) = 0').all();
+  r.get('/api/site/strays', h(() => ({ items: strays(), metaOk: wpState.metaOk })));
+  r.post('/api/site/strays/trash', h(async () => {
+    let n = 0;
+    for (const o of strays()) {
+      try { await trashWordpressPost(o.wp_post_id); db.prepare('UPDATE offers SET wp_post_id = -2, wp_link = NULL WHERE id = ?').run(o.id); n++; } catch (e) { logEvent('site', 'falha ao tirar do site', { id: o.id, error: e.message }); }
+    }
+    return { trashed: n };
+  }));
+  // Atualiza no site as ofertas que já estão lá (preço, parcelas, link, foto em alta)
+  r.post('/api/site/resync', h(async () => {
+    const rows = db.prepare('SELECT * FROM offers WHERE wp_post_id > 0 AND published_count > 0 ORDER BY wp_posted_at DESC LIMIT 60').all();
+    let n = 0;
+    for (const o of rows) {
+      try { const aff = await ensureAffiliate(o); const f = photoPolicy(db.prepare('SELECT * FROM offers WHERE id = ?').get(o.id)); await publishToWordpress(f, aff, publicLink(aff, f)); n++; } catch (e) { logEvent('site', 'falha ao atualizar no site', { id: o.id, error: e.message }); }
+    }
+    return { updated: n, metaOk: wpState.metaOk };
+  }));
   r.get('/api/smartlink', h(() => ({ stats: smartStats(wa) })));
   r.post('/api/mlhub/sync', h(async () => ({ added: await syncMlHub({ pages: Number(getConfig().mlHub?.pages || 3) }) })));
 

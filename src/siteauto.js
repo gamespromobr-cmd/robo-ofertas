@@ -35,8 +35,9 @@ export function allowedNow(quota, cfg, h = today().getHours() + today().getMinut
 }
 
 function candidates(store, cfg) {
+  // Só o que JÁ FOI para o grupo (publicado pelo Feed, pelo divulgador ou pelo espelhamento)
   const rows = db.prepare(`SELECT * FROM offers WHERE store = ? AND status = 'ok' AND wp_post_id IS NULL AND price IS NOT NULL
-      AND product_url IS NOT NULL AND created_at > ? ORDER BY
+      AND product_url IS NOT NULL AND published_count > 0 AND COALESCE(kind, '') != 'campanha' AND created_at > ? ORDER BY
       CASE badge WHEN 'imperdivel' THEN 0 WHEN 'excelente' THEN 1 WHEN 'bom' THEN 2 ELSE 3 END,
       COALESCE(discount, 0) DESC, created_at DESC LIMIT 40`).all(store, Date.now() - 24 * 3600000);
   return rows.map((o) => photoPolicy(o)).filter((o) => (o.image_url || o.image_path) && (o.discount || 0) >= (Number(cfg.minDiscount) || 0) && o.title && o.title.length > 8);
