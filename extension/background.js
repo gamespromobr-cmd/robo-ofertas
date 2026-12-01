@@ -9,6 +9,9 @@ import { BASE, TOKEN } from './config.js';
 import { harvestPage } from './harvest.js';
 import { readOfferFromPage } from './capture.js';
 
+// Clicar no ícone abre o painel ao lado da página (fica aberto enquanto você navega e garimpa)
+chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
+
 const STORE_HOST = /(^|\.)(amazon\.com\.br|mercadolivre\.com\.br|mercadolibre\.com|shopee\.com\.br|aliexpress\.com|aliexpress\.us|magazineluiza\.com\.br|kabum\.com\.br|nuuvem\.com|terabyteshop\.com\.br|pichau\.com\.br|casasbahia\.com\.br|americanas\.com\.br)$/i;
 const MAX_POR_RODADA = 5;
 let running = false;
@@ -98,7 +101,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.type === 'harvest') {
       const [r] = await chrome.scripting.executeScript({ target: { tabId: msg.tabId }, func: harvestPage });
       reply(r?.result || { error: 'não consegui ler esta página' });
-    } else if (msg.type === 'harvest-send') reply(await api('harvest', { page: msg.page, items: msg.items }).catch((e) => ({ error: e.message })));
+    } else if (msg.type === 'harvest-convert') reply(await api('harvest-convert', { items: msg.items }).catch((e) => ({ error: e.message })));
+    else if (msg.type === 'targets') reply(await api('targets').catch((e) => ({ error: e.message })));
+    else if (msg.type === 'harvest-send') reply(await api('harvest', { page: msg.page, items: msg.items, mode: msg.mode, target: msg.target }).catch((e) => ({ error: e.message })));
     else if (msg.type === 'status') reply({ base: BASE, settings: await settings(), pending: (await chrome.storage.local.get('pendingCount')).pendingCount || 0 });
     else if (msg.type === 'capture-tab') reply(await captureTab(msg.tabId).catch((e) => ({ error: e.message })));
     else if (msg.type === 'capture-url') reply(await captureUrl(msg.url).catch((e) => ({ error: e.message })));

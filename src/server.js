@@ -193,13 +193,42 @@ export function createServer({ wa }) {
     res.json({ ok: true });
   });
   // Oferta capturada pela extensão (página aberta ou link colado) → Feed, com o seu link de afiliado
-  // Garimpo: todas as ofertas da página aberta (lista/busca/vitrine da loja) de uma vez → Feed, na aba da loja
-  r.post('/ext/harvest', (req, res) => {
+  // Garimpo: a extensão lê todos os produtos da página aberta; aqui o robô troca os links pelos seus
+  // (para mostrar na lista) e depois manda para o Feed (aba da loja) ou direto para a fila de publicação.
+  r.get('/ext/targets', (req, res) => {
+    const groups = wa.snapshot().groups.filter((g) => g.isAdmin).map((g) => ({ id: g.jid || g.id, name: g.subject }));
+    const lists = (getConfig().lists || []).map((l) => ({ id: `list:${l.id}`, name: `📋 ${l.name}` }));
+    const mirror = (getConfig().mirrors || []).find((m) => m.enabled && m.targets?.length);
+    res.json({ targets: [...lists, ...groups], default: getConfig().harvestTarget || mirror?.targets?.[0] || '' });
+  });
+  r.post('/ext/harvest-convert', async (req, res) => {
+    const items = Array.isArray(req.body.items) ? req.body.items.slice(0, 150) : [];
+    const cfg = getConfig();
+    const awinMap = awinDomains(cfg);
+    const out = new Array(items.length);
+    let i = 0;
+    const worker = async () => {
+      while (i < items.length) {
+        const k = i++;
+        const url = String(items[k]?.url || '');
+        try {
+          const r = await convertLink(url, cfg.credentials, { awinMap });
+          out[k] = r.url ? { url: r.url } : { error: r.store ? 'loja sem afiliação' : 'link não é de loja' };
+        } catch (e) { out[k] = { error: e.message }; }
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    res.json({ items: out });
+  });
+  r.post('/ext/harvest', async (req, res) => {
     const list = Array.isArray(req.body.items) ? req.body.items.slice(0, 150) : [];
     const page = String(req.body.page || '').slice(0, 300);
+    const mode = req.body.mode === 'fila' ? 'fila' : 'feed';
+    const target = String(req.body.target || '');
     const cfg = getConfig();
     const configured = new Set(configuredStores(cfg.credentials));
-    let added = 0, updated = 0, skipped = 0;
+    let added = 0, updated = 0, skipped = 0, queued = 0;
+    const ids = [];
     const host = (() => { try { return new URL(page).hostname.replace(/^www\./, ''); } catch { return ''; } })();
     for (const it of list) {
       const url = String(it.url || '').trim();
@@ -210,21 +239,33 @@ export function createServer({ wa }) {
       const clean = store === 'amazon' ? url : url.split('#')[0];
       const img = String(it.image || '');
       const image = /^https:\/\/[^\s"'<>]+$/.test(img) ? bigImage(img).slice(0, 600) : null;
+      const aff = /^https:\/\/[^\s"'<>]+$/.test(String(it.affiliateUrl || '')) ? String(it.affiliateUrl).slice(0, 600) : null;
       const prev = db.prepare("SELECT id, price FROM offers WHERE source = 'garimpo' AND product_url = ? AND created_at > ?").get(clean, Date.now() - 12 * 3600000);
       if (prev) {
         if (Math.abs((prev.price || 0) - price) >= 0.01) { db.prepare('UPDATE offers SET price = ?, old_price = COALESCE(?, old_price), updated_at = ? WHERE id = ?').run(price, Number(it.oldPrice) || null, Date.now(), prev.id); updated++; } else skipped++;
+        ids.push(prev.id);
         continue;
       }
-      addOffer({
+      const id = addOffer({
         source: 'garimpo', sourceName: `Garimpo · ${host || store}`, store, title, price, oldPrice: Number(it.oldPrice) || null,
-        image, productUrl: clean, installments: parseInstallments(String(it.installments || '').slice(0, 120)), pix: !!it.pix,
+        image, productUrl: clean, affiliateUrl: aff, installments: parseInstallments(String(it.installments || '').slice(0, 120)), pix: !!it.pix,
         freeShipping: !!it.freeShipping, status: configured.has(store) ? 'ok' : 'sem_afiliacao',
       });
-      if (image) db.prepare("UPDATE offers SET photo_ok = 1 WHERE source = 'garimpo' AND product_url = ?").run(clean);
+      if (image) db.prepare('UPDATE offers SET photo_ok = 1 WHERE id = ?').run(id);
+      ids.push(id);
       added++;
     }
-    logEvent('garimpo', `garimpo de ${host}: ${added} novas, ${updated} com preço novo`, { page });
-    res.json({ ok: true, added, updated, skipped });
+    // Direto para a fila de publicação: uma oferta por mensagem, no grupo escolhido (a fila espaça os envios)
+    if (mode === 'fila' && target) {
+      if (target !== cfg.harvestTarget) saveConfig({ ...getConfig(), harvestTarget: target });
+      for (const id of ids) {
+        const o = db.prepare('SELECT status FROM offers WHERE id = ?').get(id);
+        if (o?.status !== 'ok') continue;
+        try { await publishOffer(id, { targets: [target], origin: 'garimpo' }); queued++; } catch (e) { logEvent('garimpo', 'não foi para a fila', { id, error: e.message }); }
+      }
+    }
+    logEvent('garimpo', `garimpo de ${host}: ${added} novas, ${updated} com preço novo${queued ? `, ${queued} na fila` : ''}`, { page });
+    res.json({ ok: true, added, updated, skipped, queued });
   });
   r.post('/ext/capture', async (req, res) => {
     try {

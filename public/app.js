@@ -271,7 +271,7 @@ function lockedOf(o) {
 }
 async function resolveCampaign(id, btn) {
   const o = (S.feedRows || []).find((x) => x.id === id);
-  if (!(await extCall('ping', null, 600))) return toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 4.0)', true);
+  if (!(await extCall('ping', null, 600))) return toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 4.1)', true);
   btn.disabled = true;
   let ok = 0;
   const list = lockedOf(o);
@@ -286,7 +286,7 @@ async function resolveCampaign(id, btn) {
 let lockStop = false;
 async function resolveAllLocked(btn) {
   if (btn.dataset.running) { lockStop = true; btn.textContent = 'Parando…'; return; }
-  if (!(await extCall('ping', null, 600))) return toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 4.0) para resolver os links travados', true);
+  if (!(await extCall('ping', null, 600))) return toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 4.1) para resolver os links travados', true);
   const rows = (S.feedRows || []).filter((o) => (o.kind === 'campanha' || !o.product_url) && lockedOf(o).length);
   if (!rows.length) return toast('Nenhum link travado nas ofertas da tela');
   btn.dataset.running = '1'; lockStop = false;
@@ -318,7 +318,7 @@ async function resolveNow(id, btn) {
     if (!url) return toast('Essa oferta veio sem link', true);
     const ping = await extCall('ping', null, 600);
     if (!ping) {
-      toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 4.0) para resolver sem abrir aba. Abrindo no navegador…', true);
+      toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 4.1) para resolver sem abrir aba. Abrindo no navegador…', true);
       return openOriginal(id);
     }
     const r = await extCall('resolve', { id, url });
@@ -337,7 +337,7 @@ function bundleNote(o) {
     ${locked ? `<a href="#" onclick="resolveBundle('${o.bundle_key}', this);return false">🔓 Resolver todos (${locked} travado${locked > 1 ? 's' : ''})</a>` : `<a href="#" onclick="publishBundle('${o.bundle_key}');return false">📋 Publicar juntos (${ready})</a>`}</div>`;
 }
 async function resolveBundle(key, a) {
-  if (!(await extCall('ping', null, 600))) return toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 4.0)', true);
+  if (!(await extCall('ping', null, 600))) return toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 4.1)', true);
   const rows = bundleRows(key).filter((x) => !x.product_url && lockedOf(x).length);
   let ok = 0;
   for (const [i, o] of rows.entries()) {
@@ -1072,7 +1072,7 @@ async function pFerramentas() {
      Ofertas travadas esperam por até <input type="number" min="1" max="72" value="${ext.hours}" style="width:64px;display:inline-block" onchange="S.cfg.extQueueHours=Number(this.value)||12;saveCfg('Salvo ✔')"> horas (depois disso a promoção provavelmente já acabou).</p>
     <p class="muted">Memória de links: ${ext.memory} link(s) travado(s) já resolvido(s); quando outro grupo repostar o mesmo link, a oferta fica pronta na hora, sem o seu PC.${ext.blocked.length ? ` Sites bloqueando o robô agora (o robô espera antes de tentar de novo): ${ext.blocked.map((b) => esc(b.host)).join(', ')}.` : ''}</p>
     <ol class="muted" style="padding-left:18px"><li>Baixe o arquivo abaixo e descompacte (vira a pasta <b>robo-ofertas-extensao</b>).</li><li>No Chrome, abra <b>chrome://extensions</b> e ligue o <b>Modo do desenvolvedor</b> (canto de cima, à direita).</li><li>Clique em <b>Carregar sem compactação</b> e escolha a pasta.</li><li>Pronto: o ícone mostra quantas ofertas estão na fila; clique nele para rodar na hora.</li></ol>
-    <div class="btns"><a class="btn" href="api/ext-download">Baixar extensão 4.0 (já configurada)</a></div>
+    <div class="btns"><a class="btn" href="api/ext-download">Baixar extensão 4.1 (já configurada)</a></div>
     <p class="muted">Já tinha uma versão anterior? Baixe de novo, substitua a pasta e clique em ↻ (recarregar) em chrome://extensions.</p>
     <p class="muted">O arquivo traz a chave da extensão para falar com o seu robô: não compartilhe.</p></div>
    <div class="card"><h2>Fotos do Mercado Livre pelo servidor ${!ext.mlSession ? '<span class="tag warn">sem sessão</span>' : ext.mlPhoto.lastOk && ext.mlPhoto.lastOk >= ext.mlPhoto.lastFail ? '<span class="tag ok">funcionando</span>' : ext.mlPhoto.lastFail ? '<span class="tag bad">parou</span>' : '<span class="tag info">aguardando</span>'}</h2>

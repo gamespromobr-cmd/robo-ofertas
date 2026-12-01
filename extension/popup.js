@@ -37,46 +37,98 @@ for (const k of KEYS) {
 $('#run').onclick = async () => { $('#run').textContent = 'Resolvendo…'; await send({ type: 'run' }); $('#run').textContent = 'Resolver todos'; load(); };
 
 // ---------- Garimpo ----------
+// Lê a página → mostra a lista (foto, preço, desconto e o SEU link já convertido) → você escolhe e manda
+// para a fila de publicação (um grupo seu) ou só para o Feed.
 let found = [];
 let page = '';
-function renderFound(store) {
+let store = '';
+const pct = (i) => (i.oldPrice && i.oldPrice > i.price ? Math.round((1 - i.price / i.oldPrice) * 100) : null);
+function visible() {
+  const min = Number($('#fMin')?.value || 0);
+  const sort = $('#fSort')?.value || '';
+  const list = found.map((it, i) => ({ ...it, i })).filter((it) => (pct(it) || 0) >= min);
+  if (sort === 'desconto') list.sort((x, y) => (pct(y) ?? -1) - (pct(x) ?? -1));
+  if (sort === 'preco') list.sort((x, y) => x.price - y.price);
+  return list;
+}
+function drawList() {
+  const list = visible();
+  $('#hvList').innerHTML = list.length ? list.map((it) => `<label class="row"><input type="checkbox" data-i="${it.i}" ${it.on !== false ? 'checked' : ''}><img src="${esc(it.image)}" alt=""><div>
+      <b title="${esc(it.title)}">${esc(it.title)}</b>
+      <span class="p">${brl(it.price)}</span>${it.oldPrice ? `<s>${brl(it.oldPrice)}</s>` : ''}${pct(it) ? ` <span class="off">-${pct(it)}%</span>` : ''}
+      <span class="lnk">${it.affiliateUrl ? `🔗 ${esc(it.affiliateUrl.replace(/^https?:\/\//, '').slice(0, 42))}` : it.convError ? `⚠ ${esc(it.convError)}` : 'convertendo o link…'}</span></div></label>`).join('')
+    : '<div class="empty">Nenhuma oferta com esse filtro.</div>';
+  document.querySelectorAll('#hvList input[type=checkbox]').forEach((b) => (b.onchange = () => { found[b.dataset.i].on = b.checked; count(); }));
+  count();
+}
+function count() {
+  const n = visible().filter((it) => found[it.i].on !== false).length;
+  $('#hvFila').textContent = `Mandar ${n} para a fila`;
+  $('#hvFeed').textContent = `Só para o Feed (${n})`;
+  $('#hvFila').disabled = $('#hvFeed').disabled = !n;
+}
+async function convertAll() {
+  // Converte em lotes de 20 para a lista ir aparecendo
+  for (let k = 0; k < found.length; k += 20) {
+    const part = found.slice(k, k + 20);
+    const r = await send({ type: 'harvest-convert', items: part.map((x) => ({ url: x.url })) });
+    (r?.items || []).forEach((c, j) => { if (c?.url) found[k + j].affiliateUrl = c.url; else found[k + j].convError = c?.error || 'não converteu'; });
+    drawList();
+  }
+}
+async function renderFound() {
   if (!found.length) {
     $('#hvRes').innerHTML = '';
-    $('#hvMsg').textContent = store ? 'Não achei ofertas nesta página. Abra uma busca, lista ou página de ofertas da loja.' : 'Esta página não é de uma loja que o robô garimpa.';
+    $('#hvMsg').textContent = store ? 'Não achei ofertas nesta página. Abra uma busca, lista ou página de ofertas da loja.' : 'Esta página não é de uma loja que o robô garimpa (Mercado Livre, Amazon, Magalu, Shopee, KaBuM).';
     return;
   }
-  $('#hvRes').innerHTML = `<div class="bar"><span><b>${found.length}</b> ofertas em ${esc(STORE[store] || store)}</span><a id="all">desmarcar todas</a></div>
-    <div class="list">${found.map((it, i) => `<label class="row"><input type="checkbox" data-i="${i}" checked><img src="${esc(it.image)}" alt=""><div><b title="${esc(it.title)}">${esc(it.title)}</b><span class="p">${brl(it.price)}</span>${it.oldPrice ? `<s>${brl(it.oldPrice)}</s>` : ''}</div></label>`).join('')}</div>
-    <button class="btn" id="hvSend" style="margin-top:10px">Enviar ${found.length} para o Feed</button>`;
-  const boxes = () => [...document.querySelectorAll('#hvRes input[type=checkbox]')];
-  const upd = () => { const n = boxes().filter((b) => b.checked).length; $('#hvSend').textContent = `Enviar ${n} para o Feed`; $('#hvSend').disabled = !n; $('#all').textContent = n ? 'desmarcar todas' : 'marcar todas'; };
-  boxes().forEach((b) => (b.onchange = upd));
-  $('#all').onclick = () => { const on = !boxes().some((b) => b.checked); boxes().forEach((b) => (b.checked = on)); upd(); };
-  $('#hvSend').onclick = async () => {
-    const items = boxes().filter((b) => b.checked).map((b) => found[b.dataset.i]);
-    $('#hvSend').disabled = true;
-    $('#hvSend').textContent = 'Enviando…';
-    const r = await send({ type: 'harvest-send', page, items });
-    if (r?.error) { $('#hvMsg').textContent = r.error; $('#hvSend').disabled = false; upd(); return; }
+  const t = await send({ type: 'targets' });
+  const opts = (t?.targets || []).map((g) => `<option value="${esc(g.id)}" ${g.id === t.default ? 'selected' : ''}>${esc(g.name)}</option>`).join('');
+  $('#hvRes').innerHTML = `<div class="bar"><span><b>${found.length}</b> ofertas · ${esc(STORE[store] || store)}</span><a id="all">desmarcar todas</a></div>
+    <div class="filters"><select id="fSort"><option value="">Ordem da página</option><option value="desconto">Maior desconto</option><option value="preco">Menor preço</option></select>
+      <select id="fMin"><option value="0">Qualquer desconto</option><option value="10">10% ou mais</option><option value="20">20% ou mais</option><option value="30">30% ou mais</option><option value="50">50% ou mais</option></select></div>
+    <div class="list" id="hvList"></div>
+    <div class="send"><select id="hvTarget">${opts || '<option value="">(nenhum grupo seu encontrado)</option>'}</select>
+      <button class="btn" id="hvFila">Mandar para a fila</button><button class="btn sec" id="hvFeed">Só para o Feed</button></div>`;
+  $('#fSort').onchange = drawList;
+  $('#fMin').onchange = drawList;
+  $('#all').onclick = () => { const vis = visible(); const on = !vis.some((it) => found[it.i].on !== false); vis.forEach((it) => (found[it.i].on = on)); $('#all').textContent = on ? 'desmarcar todas' : 'marcar todas'; drawList(); };
+  const go = async (mode) => {
+    const items = visible().filter((it) => found[it.i].on !== false).map((it) => found[it.i]);
+    const target = $('#hvTarget').value;
+    if (mode === 'fila' && !target) { $('#hvMsg').textContent = 'Escolha o grupo.'; return; }
+    $('#hvFila').disabled = $('#hvFeed').disabled = true;
+    $('#hvMsg').className = 'msg';
+    $('#hvMsg').textContent = 'Enviando…';
+    const r = await send({ type: 'harvest-send', page, items, mode, target });
+    if (r?.error) { $('#hvMsg').textContent = r.error; count(); return; }
     $('#hvRes').innerHTML = '';
     $('#hvMsg').className = 'msg ok';
-    $('#hvMsg').textContent = `✔ ${r.added} novas no Feed${r.updated ? `, ${r.updated} com preço atualizado` : ''}${r.skipped ? ` (${r.skipped} já estavam lá)` : ''}. Veja na aba ⛏ ${STORE[found[0]?.store] || ''} do Feed.`;
+    $('#hvMsg').textContent = mode === 'fila'
+      ? `✔ ${r.queued} na fila de publicação (saem com intervalo entre uma e outra). Também ficam no Feed, aba ⛏ ${STORE[store] || ''}.`
+      : `✔ ${r.added} novas no Feed${r.updated ? `, ${r.updated} com preço atualizado` : ''}. Aba ⛏ ${STORE[store] || ''}.`;
     found = [];
   };
+  $('#hvFila').onclick = () => go('fila');
+  $('#hvFeed').onclick = () => go('feed');
+  drawList();
+  convertAll();
 }
 $('#hv').onclick = async () => {
   const tab = await activeTab();
   $('#hv').disabled = true;
-  $('#hv').textContent = 'Garimpando…';
+  $('#hv').textContent = 'Garimpando… (rolando a página)';
   $('#hvMsg').className = 'msg';
   $('#hvMsg').textContent = '';
+  $('#hvRes').innerHTML = '';
   const r = await send({ type: 'harvest', tabId: tab.id });
   $('#hv').disabled = false;
   $('#hv').textContent = '⛏ Garimpar de novo';
   if (r?.error) { $('#hvMsg').textContent = r.error; return; }
   found = r.items || [];
   page = r.page;
-  renderFound(r.store);
+  store = r.store;
+  renderFound();
 };
 
 // ---------- Capturar uma oferta ----------

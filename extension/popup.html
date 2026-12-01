@@ -2,7 +2,7 @@
 <style>
 :root{--bg:#0B1220;--card:#111A2E;--line:#1E2A44;--text:#E6EDF7;--muted:#8A97B0;--accent:#22D3EE;--ok:#34D399;--warn:#FBBF24}
 *{box-sizing:border-box}
-body{width:380px;margin:0;font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
+body{width:100%;min-width:340px;max-width:560px;margin:0;font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
 header{display:flex;align-items:center;gap:10px;padding:14px 16px 10px}
 .logo{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#22D3EE,#0EA5E9);display:grid;place-items:center;font-weight:800;color:#0B1220}
 header h1{font-size:14px;margin:0;flex:1}header h1 small{display:block;color:var(--muted);font-weight:400;font-size:11px}
@@ -30,6 +30,9 @@ input.f,textarea.f{width:100%;background:var(--card);color:var(--text);border:1p
 .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:6px}
 .cap-top{display:flex;gap:10px}.cap-top img{width:72px;height:72px;object-fit:contain;background:#fff;border-radius:9px}
 .empty{color:var(--muted);text-align:center;padding:22px 10px}
+.off{color:#34D399;font-weight:700;font-size:11px}.lnk{display:block;color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.filters{display:flex;gap:6px;margin-bottom:8px}.filters select,.send select{flex:1;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px;font:inherit}
+.send{display:grid;gap:6px;margin-top:10px}.list{max-height:52vh}
 .set{display:none;padding:0 16px 14px}.set.on{display:block}
 .set label{display:flex;gap:8px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);color:var(--text)}
 .set label span small{display:block;color:var(--muted)}
@@ -49,7 +52,7 @@ input.f,textarea.f{width:100%;background:var(--card);color:var(--text);border:1p
 
 <main>
 <section id="t-garimpo" class="on">
-  <p class="hint">Abra uma página de ofertas, busca ou lista do <b>Mercado Livre, Amazon, Magalu, Shopee ou KaBuM</b> e garimpe tudo de uma vez. Vai para o Feed, na aba da loja.</p>
+  <p class="hint">Abra uma página de ofertas, busca ou lista do <b>Mercado Livre, Amazon, Magalu, Shopee ou KaBuM</b> e garimpe tudo de uma vez. A lista mostra o seu link já convertido; mande para a fila de um grupo seu ou só para o Feed.</p>
   <button class="btn" id="hv">⛏ Garimpar esta página</button>
   <div id="hvRes"></div>
   <p class="msg" id="hvMsg"></p>
