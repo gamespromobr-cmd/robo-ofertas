@@ -371,6 +371,21 @@ export class QueueWorker {
         logEvent('fila', 'foto não carregou', { id: item.id, error: e.message });
       }
       if (image && image.length < 1500) image = null; // imagem vazia (ex.: 1x1 da Amazon)
+      // Sem foto não vai para o grupo: espera a foto chegar (o robô busca a cada 2 min) e tenta de novo; desiste em 30 min
+      if (!image && getConfig().requirePhoto !== false && item.offer_id) {
+        const o = db.prepare('SELECT image_url, image_path FROM offers WHERE id = ?').get(item.offer_id);
+        if (o && (o.image_url || o.image_path) && o.image_url !== item.image_url) {
+          db.prepare("UPDATE queue SET status='pendente', image_url = ?, image_path = COALESCE(image_path, ?) WHERE id=?").run(o.image_url, o.image_path, item.id);
+          return;
+        }
+        if (Date.now() - item.created_at < 30 * 60000) {
+          db.prepare("UPDATE queue SET status='pendente', scheduled_at=?, last_error='esperando a foto' WHERE id=?").run(Date.now() + 2 * 60000, item.id);
+          return;
+        }
+        db.prepare("UPDATE queue SET status='falha', last_error='sem foto: não foi para o grupo' WHERE id=?").run(item.id);
+        logEvent('fila', 'oferta sem foto não foi enviada', { id: item.id, offerId: item.offer_id });
+        return;
+      }
       // Foto não carregou: manda com a prévia do link em vez de texto puro
       await this.wa.sendToGroup(item.target_jid, { text: item.text, image, linkPreview: !image && (!!item.link_preview || !!item.image_url || !!item.image_path) });
       db.prepare("UPDATE queue SET status='enviada', sent_at=?, attempts=attempts+1 WHERE id=?").run(Date.now(), item.id);

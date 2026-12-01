@@ -8,7 +8,7 @@
 // Usa a sua sessão do ML (cookie), só nos endereços do Mercado Livre.
 import { db, logEvent } from './db.js';
 import { getConfig, saveConfig } from './store.js';
-import { normalizeCookie, UA, mlCsrf } from './links.js';
+import { normalizeCookie, UA, mlCsrf, mlLongParams } from './links.js';
 
 const BUILDER = 'https://www.mercadolivre.com.br/affiliate-program/api/v2/affiliates/linkbuilder/createLink';
 const cred = () => getConfig().credentials.mercadolivre || {};
@@ -49,11 +49,15 @@ async function addToList(urls, cookie) {
       accept: 'application/json, text/plain, */*', 'content-type': 'application/json', 'x-csrf-token': csrf, cookie,
       origin: 'https://www.mercadolivre.com.br', referer: 'https://www.mercadolivre.com.br/afiliados/linkbuilder', 'user-agent': ua(),
     },
-    body: JSON.stringify({ urls, tag: cred().tag || undefined }),
+    // Etiqueta de afiliado: a cadastrada ou a do seu link meli.la (matt_word)
+    body: JSON.stringify({ urls, tag: cred().tag || (await mlLongParams(cred()).catch(() => ({}))).matt_word || undefined }),
     redirect: 'manual',
     signal: AbortSignal.timeout(20000),
   });
-  if (res.status >= 300) throw Object.assign(new Error(`o ML recusou o Gerador de Links (${res.status})`), { session: res.status === 401 || res.status === 403 || res.status < 400 });
+  if (res.status >= 300) {
+    const why = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160);
+    throw Object.assign(new Error(`o ML recusou o Gerador de Links (${res.status}${why ? ': ' + why : ''})`), { session: res.status === 401 || res.status === 403 || res.status < 400 });
+  }
   const j = await res.json().catch(() => ({}));
   // Guarda o endereço da lista (vem na resposta)
   const listUrl = (j.urls || []).map((u) => decodeURIComponent(u.deeplink_list_url || '').match(/https:\/\/[^\s&]+\/bookmarks\/wishlist\/hub\/detail\/[0-9a-f-]{36}/)?.[0]).find(Boolean);

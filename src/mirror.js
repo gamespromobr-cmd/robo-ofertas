@@ -147,6 +147,15 @@ async function storePhoto(built, idx = 0) {
   if (!first) return null;
   const url = first.final || first.from;
   let imgUrl = null;
+  // Já tem foto desse produto no Feed (veio de outro grupo, da lista do ML, da extensão...)? Usa ela.
+  try {
+    const code = (url.match(/\/p\/(MLB\d{5,})/i) || url.match(/\b(MLB-?\d{6,})/i) || url.match(/\/dp\/([A-Z0-9]{10})/i) || [])[1];
+    if (code) {
+      const row = mdb.prepare(`SELECT image_url FROM offers WHERE image_url IS NOT NULL AND (photo_ok = 1 OR image_url NOT LIKE '%images/P/%')
+          AND product_url LIKE ? ORDER BY created_at DESC LIMIT 1`).get(`%${code.replace('-', '')}%`);
+      if (row?.image_url) return row.image_url;
+    }
+  } catch { /* segue */ }
   const asin = first.store === 'amazon' && amazonAsin(url);
   if (asin) imgUrl = await (await import('./amzphoto.js')).amazonPhoto(asin);
   else if (first.store === 'mercadolivre') {
@@ -171,6 +180,8 @@ export class Mirrorer {
     this.sendToGroup = sendToGroup; // async (jid, { text, image, video, linkPreview })
     this.pending = new Map(); // `${mirrorId}|${source}` -> { timer, lastSentAt, latest }
     this.queue = Promise.resolve();
+    // Mensagem que esperava a foto: tenta de novo a cada 3 min (o robô vai buscando as fotos); desiste em 30 min
+    setInterval(() => this.retryPhotoWaiting(), 3 * 60000).unref?.();
     // Mensagem que esperava link travado: quando você resolve (extensão/Feed), sai no formato original
     linkEvents.on('remembered', () => {
       clearTimeout(this.waitTimer);
@@ -178,10 +189,24 @@ export class Mirrorer {
     });
   }
 
+  retryPhotoWaiting() {
+    const cfg = getConfig();
+    for (const w of mdb.prepare("SELECT * FROM mirror_waiting WHERE kind = 'foto' ORDER BY created_at").all()) {
+      const mirror = cfg.mirrors.find((x) => String(x.id) === String(w.mirror_id) && x.enabled);
+      mdb.prepare('DELETE FROM mirror_waiting WHERE id = ?').run(w.id);
+      if (!mirror) continue;
+      if (Date.now() - w.created_at > 30 * 60000) {
+        addHistory({ mirror: mirror.name, status: 'ignorada', reason: 'sem foto depois de 30 min: não foi para o grupo', preview: w.text.slice(0, 120) });
+        continue;
+      }
+      this.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: w.text, getMedia: null, mediaType: null, source: w.source, photoWait: { created: w.created_at, tries: (w.tries || 0) + 1 } });
+    }
+  }
+
   retryWaiting() {
     const cfg = getConfig();
     mdb.prepare('DELETE FROM mirror_waiting WHERE created_at < ?').run(Date.now() - 12 * 3600000);
-    for (const w of mdb.prepare('SELECT * FROM mirror_waiting ORDER BY created_at').all()) {
+    for (const w of mdb.prepare("SELECT * FROM mirror_waiting WHERE COALESCE(kind, 'link') = 'link' ORDER BY created_at").all()) {
       const locked = extractUrls(w.text).filter((u) => LOCKED_HOST.test(u.url));
       if (locked.some((u) => !rememberedFinal(u.url))) continue; // ainda falta resolver algum
       const mirror = cfg.mirrors.find((x) => String(x.id) === String(w.mirror_id) && x.enabled);
@@ -238,8 +263,10 @@ export class Mirrorer {
     this.queue = this.queue.then(() => this.process(item)).catch((e) => console.error('[mirror]', e));
   }
 
-  async process({ m, text, getMedia, mediaType, imageHash, source }) {
+  async process({ m, text, getMedia, mediaType, imageHash, source, photoWait }) {
     const cfg = getConfig();
+    // Tira a divulgação do grupo de origem (marque-nos nas redes, siga, entre no grupo, assinatura repetida)
+    try { text = (await import('./promo.js')).stripPromo(text, source); } catch { /* segue */ }
     const preview = text?.slice(0, 160);
     let built;
     try {
@@ -302,6 +329,14 @@ export class Mirrorer {
           if (buf && buf.length > 3000) media = { type: 'image', buffer: buf };
         }
       } catch { /* sem foto da loja: vai só o texto */ }
+    }
+
+    // Sem foto não vai para o grupo: espera a foto chegar (até 30 min) e tenta de novo
+    if (!media && m.media !== 'text' && cfg.requirePhoto !== false && built.links?.length) {
+      const created = photoWait?.created || Date.now();
+      mdb.prepare("INSERT INTO mirror_waiting (created_at, mirror_id, source, text, kind, tries) VALUES (?, ?, ?, ?, 'foto', ?)").run(created, String(m.id), source || '', text, photoWait?.tries || 0);
+      if (!photoWait) addHistory({ mirror: m.name, status: 'aguardando', reason: 'sem foto ainda: espera até 30 min e sai assim que a foto chegar', preview });
+      return;
     }
 
     const sentTo = [];

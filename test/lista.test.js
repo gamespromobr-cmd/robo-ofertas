@@ -402,3 +402,15 @@ test('Amazon: foto vazia do atalho é trocada pela foto da página do produto', 
     assert.equal(await amazonPhoto('B0TESTE001'), 'https://m.media-amazon.com/images/I/71abc._AC_SL1500_.jpg');
   } finally { globalThis.fetch = old; }
 });
+
+test('divulgação do grupo de origem sai; avisos da oferta ficam', async () => {
+  const { stripPromo, learnPromo } = await import('../src/promo.js');
+  const t = '*Mortal Shell II - PS5 (Mercado Livre)*\n👉 https://meli.la/x\nR$ 251,87\n🚚 Frete grátis\n\nRede Low Games - Conseguiu comprar no precinho?\nMarque #LowGames nas redes pra gente saber!';
+  const out = stripPromo(t, 'g1');
+  assert.doesNotMatch(out, /Marque|Conseguiu comprar|Rede Low Games/);
+  assert.match(out, /Frete grátis/);
+  assert.match(out, /R\$ 251,87/);
+  // assinatura aprendida (repetida em 4 mensagens)
+  for (let i = 0; i < 4; i++) learnPromo('g2', `Produto ${i}\nR$ ${i}0,00\nObrigado por fazer parte da família dos caçadores de ofertas`);
+  assert.doesNotMatch(stripPromo('Produto X\nR$ 10,00\nObrigado por fazer parte da família dos caçadores de ofertas', 'g2'), /família/);
+});

@@ -53,6 +53,10 @@ async function api(path, body, method) {
 }
 function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.style.background = bad ? 'var(--bad)' : 'var(--accent)'; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = 'none'), 3200); }
 async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message, true); } }
+async function saveStripPhrases() {
+  S.cfg.stripPhrases = $('#strip-phrases').value.split('\n').map((x) => x.trim()).filter((x) => x.length >= 4).slice(0, 50);
+  await saveCfg('Frases salvas ✔ Saem das próximas mensagens');
+}
 async function saveCfg(msg = 'Salvo ✔') { S.cfg = await api('config', S.cfg); toast(msg); await refreshState(); }
 function openModal(html) { $('#modal-box').innerHTML = html; $('#modal').classList.remove('hidden'); }
 function closeModal() { $('#modal').classList.add('hidden'); }
@@ -1048,8 +1052,15 @@ async function changePw() { await guard(async () => { await api('security/passwo
 async function pFerramentas() {
   const log = await api('log');
   const ext = await api('ext-status');
+  const promo = await api('promo-lines').catch(() => ({ items: [], phrases: [] }));
   const on = ext.lastSeen && Date.now() - ext.lastSeen < 3 * 60000;
-  return `<div class="card"><h2>Extensão do Chrome ${on ? '<span class="tag ok">ligada</span>' : '<span class="tag warn">' + (ext.lastSeen ? 'sem sinal desde ' + ago(ext.lastSeen) : 'não instalada') + '</span>'}</h2>
+  return `<div class="card"><h2>Divulgação dos grupos de origem (tirada das mensagens)</h2>
+    <p class="muted">O robô tira das ofertas o que é propaganda do grupo de onde veio: "Marque #LowGames nas redes", "Siga nosso Instagram", "Entre no nosso grupo", hashtags e @perfis soltos, e as frases que o mesmo grupo repete em várias mensagens (assinatura). Avisos da oferta (frete, cupom, PIX, prazo de entrega, estoque) nunca saem.</p>
+    ${promo.items.length ? `<p class="muted"><b>Assinaturas aprendidas (saem das mensagens):</b><br>${promo.items.slice(0, 12).map((x) => '• ' + esc(x.line.slice(0, 90)) + ` <span class="muted">(${x.n}x)</span>`).join('<br>')}</p>` : ''}
+    <label>Outras frases para tirar sempre (uma por linha)</label>
+    <textarea id="strip-phrases" rows="3" placeholder="Ex.: Rede Low Games">${esc((promo.phrases || []).join('\n'))}</textarea>
+    <div class="btns"><button class="btn sec" onclick="saveStripPhrases()">Salvar</button></div></div>
+  `+`<div class="card"><h2>Extensão do Chrome ${on ? '<span class="tag ok">ligada</span>' : '<span class="tag warn">' + (ext.lastSeen ? 'sem sinal desde ' + ago(ext.lastSeen) : 'não instalada') + '</span>'}</h2>
     <p><b>Capturar oferta:</b> numa página de produto da Amazon, Mercado Livre ou Shopee, abra a extensão e clique em <b>Capturar esta página</b> (ou cole um link). Ela lê título, preço, preço antigo e foto; você confere, põe um cupom se quiser e clica em <b>Enviar para o Feed</b>. O robô gera o seu link de afiliado e a oferta fica pronta para publicar.</p>
     <p><b>Link travado, um clique:</b> abra a extensão, clique em <b>Resolver</b> no link travado (ou use o botão <b>↗ Abrir link do grupo</b> no Feed, ou clique no link no WhatsApp Web). Quando a aba chegar na loja, a extensão manda o link e a foto para o robô na hora e a oferta fica pronta no Feed; com o Divulgador ligado, já sai publicada.</p>
     <p class="muted">Opções na extensão: resolver sozinha em janela minimizada enquanto o Chrome está aberto, e manter a sessão do Mercado Livre e da Amazon atualizada no robô (dispensa colar cookie à mão; desligado até você ligar).</p>

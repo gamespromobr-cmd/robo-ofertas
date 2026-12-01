@@ -427,6 +427,7 @@ export function createServer({ wa }) {
   });
 
   r.get('/api/connections', h(() => conn));
+  r.get('/api/promo-lines', h(async () => ({ items: (await import('./promo.js')).promoStats(), phrases: getConfig().stripPhrases || [] })));
   // API oficial do Mercado Livre (fotos sem depender da sessão do navegador)
   r.get('/api/mlapi', h(() => mlApiStatus()));
   r.post('/api/mlapi', h((req) => saveApp(req.body || {})));

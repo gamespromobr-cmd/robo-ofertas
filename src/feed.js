@@ -324,6 +324,9 @@ async function pump() {
 
 export async function ingestMessage({ source, sourceName, text, getMedia, mediaType, storePreview }) {
   if (!text || text.length < 15) return null;
+  // Aprende as assinaturas do grupo e tira a divulgação dele ("Marque #LowGames nas redes", "Siga nosso insta"...)
+  try { const pr = await import('./promo.js'); pr.learnPromo(source, text); text = pr.stripPromo(text, source); } catch { /* segue */ }
+  if (text.length < 15) return null;
   const coupon = parseCouponOnly(text);
   if (coupon) {
     db.prepare(`INSERT INTO coupons (created_at, store, code, description, source, source_name, discount, max_discount, min_value) VALUES (?, ?, ?, ?, 'grupo', ?, ?, ?, ?)
