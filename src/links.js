@@ -420,7 +420,7 @@ async function convertMercadoLivreOficial(finalUrl, cred) {
   let url = finalUrl;
   if (isMlSocial(url)) url = await resolveMlSocial(url);
   url = cleanMlUrl(url);
-  const csrf = await mlCsrf(url, cookie, cred.userAgent || UA);
+  const csrf = await (cred.csrf || await mlCsrf(url, cookie, cred.userAgent || UA));
   const res = await fetch(cred.endpoint || 'https://www.mercadolivre.com.br/affiliate-program/api/v2/stripe/user/links', {
     method: 'POST',
     headers: {

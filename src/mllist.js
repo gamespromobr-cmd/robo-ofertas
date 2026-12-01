@@ -40,7 +40,9 @@ export function parseListPhotos(html) {
 }
 
 async function addToList(urls, cookie) {
-  const csrf = await mlCsrf('https://www.mercadolivre.com.br/afiliados/linkbuilder', cookie, ua());
+  // Chave de segurança da sua sessão: vem da extensão (o ML não deixa o servidor abrir a página para pegá-la)
+  const csrf = cred().csrf || await mlCsrf('https://www.mercadolivre.com.br/afiliados/linkbuilder', cookie, ua());
+  if (!csrf) throw new Error('falta a chave da sessão do ML: atualize a extensão (3.5) e abra o Mercado Livre no Chrome');
   const res = await fetch(BUILDER, {
     method: 'POST',
     headers: {

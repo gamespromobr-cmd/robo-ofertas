@@ -183,7 +183,8 @@ export function createServer({ wa }) {
     const cfg = getConfig();
     // Guarda também o "navegador" de onde veio a sessão: o robô usa o mesmo nas chamadas e a sessão cai menos
     const ua = String(req.body.userAgent || '').slice(0, 300);
-    saveConfig({ ...cfg, credentials: { ...cfg.credentials, [store]: { ...cfg.credentials[store], cookie, ...(/^Mozilla\//.test(ua) ? { userAgent: ua } : {}) } } });
+    const csrf = String(req.body.csrf || '').slice(0, 200);
+    saveConfig({ ...cfg, credentials: { ...cfg.credentials, [store]: { ...cfg.credentials[store], cookie, ...(/^Mozilla\//.test(ua) ? { userAgent: ua } : {}), ...(/^[\w.:+/=-]{16,200}$/.test(csrf) ? { csrf } : {}) } } });
     logEvent('extensao', `sessão de ${store} atualizada pela extensão`);
     setTimeout(() => checkAll(wa).catch(() => {}), 2000);
     res.json({ ok: true });
@@ -309,7 +310,10 @@ export function createServer({ wa }) {
   const KEEP = '__mantido__';
   const masked = () => {
     const cfg = structuredClone(getConfig());
-    for (const c of Object.values(cfg.credentials || {})) if (c && typeof c === 'object' && c.cookie) c.cookie = KEEP;
+    for (const c of Object.values(cfg.credentials || {})) {
+      if (c && typeof c === 'object' && c.cookie) c.cookie = KEEP;
+      if (c && typeof c === 'object') delete c.csrf;
+    }
     if (cfg.credentials?.mlApi) cfg.credentials.mlApi = { clientId: cfg.credentials.mlApi.clientId || '' };
     return cfg;
   };
@@ -320,6 +324,8 @@ export function createServer({ wa }) {
     next.credentials = next.credentials || {};
     for (const [k, c] of Object.entries(next.credentials)) {
       if (c && typeof c === 'object' && c.cookie === KEEP) c.cookie = cur.credentials?.[k]?.cookie || '';
+      // O que a extensão e o robô mantêm sozinhos não volta do painel
+      if (c && typeof c === 'object') for (const f of ['csrf', 'userAgent', 'listUrl']) { if (cur.credentials?.[k]?.[f]) c[f] = cur.credentials[k][f]; }
     }
     next.credentials.mlApi = cur.credentials?.mlApi || {};
     next.mirrors = (next.mirrors || []).map((m) => ({ ...DEFAULT_MIRROR, ...m, id: m.id || crypto.randomUUID() }));

@@ -204,7 +204,15 @@ async function syncSessions() {
     if (!cookies.some((c) => must.test(c.name))) { out[store] = 'não logado'; continue; }
     const header = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
     if (lastSent[store] === header) { out[store] = 'sem mudança'; continue; }
-    await api('session', { store, cookie: header, userAgent: navigator.userAgent });
+    // ML: manda também a chave de segurança da sessão (a mesma que o Gerador de Links usa)
+    let csrf = '';
+    if (store === 'mercadolivre') {
+      try {
+        const html = await (await fetch('https://www.mercadolivre.com.br/afiliados/linkbuilder', { credentials: 'include' })).text();
+        csrf = (html.match(/<meta[^>]*name="csrf-token"[^>]*content="([^"]+)"/) || [])[1] || '';
+      } catch { /* segue sem */ }
+    }
+    await api('session', { store, cookie: header, userAgent: navigator.userAgent, csrf });
     lastSent[store] = header;
     out[store] = 'atualizado';
   }
