@@ -380,3 +380,11 @@ test('fotos do ML pela lista Minhas recomendações: lê produto e foto', async 
   assert.equal(mlCode('https://www.mercadolivre.com.br/gta/p/MLB2097193552?x=1'), 'MLB2097193552');
   assert.equal(mlCode('https://produto.mercadolivre.com.br/MLB-123456789-x-_JM'), 'MLB123456789');
 });
+
+test('Magalu: monta o link com a identificação tirada de um link seu', async () => {
+  const { convertMagalu } = await import('../src/links.js');
+  const cred = { sampleLink: 'https://www.magazineluiza.com.br/console-x/p/abc123/ga/1234/?partner_id=999&promoter_id=777&utm_source=divulgador&utm_campaign=gamespromo' };
+  const r = await convertMagalu('https://www.magazineluiza.com.br/jogo-gta-vi/p/kj8h21/ga/0001/?seller_id=magazineluiza', cred);
+  assert.equal(r.url, 'https://www.magazineluiza.com.br/jogo-gta-vi/p/kj8h21/ga/0001/?partner_id=999&promoter_id=777&utm_source=divulgador&utm_campaign=gamespromo');
+  assert.equal(r.productKey, 'magalu:kj8h21');
+});

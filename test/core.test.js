@@ -52,8 +52,8 @@ test('Amazon: troca a tag pelo ASIN', () => {
   assert.equal(r.url, 'https://www.amazon.com.br/dp/B0CL5KNB9M?tag=gamespromob06-20');
 });
 
-test('Magalu: vira link da sua loja', () => {
-  const r = links.convertMagalu('https://www.magazinevoce.com.br/magazineoutro/console/p/237184000/ga/cnps/', { store: 'gamespromo' });
+test('Magalu: vira link da sua loja', async () => {
+  const r = await links.convertMagalu('https://www.magazinevoce.com.br/magazineoutro/console/p/237184000/ga/cnps/', { store: 'gamespromo' });
   assert.equal(r.url, 'https://www.magazinevoce.com.br/magazinegamespromo/console/p/237184000/ga/cnps/');
 });
 

@@ -150,9 +150,37 @@ export function convertAmazon(finalUrl, cred) {
 }
 
 // ---------------- Magalu ----------------
-export function convertMagalu(finalUrl, cred) {
+// Parceiro Magalu: o robô monta o link sozinho (sem abrir nada), igual ao link longo do ML.
+// Você cola UM link seu gerado no app/site do Parceiro Magalu; o robô abre uma vez, guarda a sua identificação
+// (os parâmetros do link: partner_id, promoter_id, tag/utm...) e coloca em qualquer produto da Magalu.
+const magaluParamsCache = new Map();
+export async function magaluParams(cred) {
+  const sample = String(cred.sampleLink || '').trim();
+  if (!sample) return null;
+  if (magaluParamsCache.has(sample)) return magaluParamsCache.get(sample);
+  let final = sample;
+  if (!/[?&](partner_id|promoter_id|utm_source|tag)=/i.test(sample)) final = await expandUrl(sample);
+  const u = new URL(final);
+  const params = new URLSearchParams();
+  for (const [k, v] of u.searchParams) if (!/^(srsltid|gclid|fbclid|_ga|seller_id|sku)$/i.test(k)) params.set(k, v);
+  const out = { host: u.hostname, params: params.toString(), store: (u.pathname.match(/^\/(magazine[^/]+)/i) || [])[1] || null };
+  if (!out.params && !out.store) throw new Error('o link do Parceiro Magalu não trouxe a sua identificação: cole o link completo que abre no navegador');
+  magaluParamsCache.set(sample, out);
+  return out;
+}
+
+export async function convertMagalu(finalUrl, cred) {
+  const learned = await magaluParams(cred);
+  if (learned) {
+    const u = new URL(finalUrl);
+    let path = u.pathname;
+    if (hostIs(u.hostname, 'magazinevoce.com.br')) path = path.replace(/^\/magazine[^/]+/, '');
+    const m = path.match(/\/p\/([a-z0-9]+)/i);
+    const base = learned.store ? `https://www.magazinevoce.com.br/${learned.store}${path}` : `https://www.magazineluiza.com.br${path}`;
+    return { url: learned.params ? `${base}?${learned.params}` : base, productKey: `magalu:${m ? m[1] : path}` };
+  }
   const store = (cred.store || '').trim().replace(/^.*magazinevoce\.com\.br\/(magazine)?/i, '').replace(/\/.*$/, '');
-  if (!store) throw new Error('loja do Magazine Você não cadastrada');
+  if (!store) throw new Error('cole um link seu do Parceiro Magalu em Programas de Afiliado');
   const u = new URL(finalUrl);
   let path = u.pathname;
   if (hostIs(u.hostname, 'magazinevoce.com.br')) path = path.replace(/^\/magazine[^/]+/, '');
@@ -496,7 +524,7 @@ export async function convertLink(rawUrl, credentials, { enabledStores, awinMap 
       }
     }
   }
-  else if (store === 'magalu') result = convertMagalu(finalUrl, c);
+  else if (store === 'magalu') result = await convertMagalu(finalUrl, c);
   else if (store === 'shopee') result = await convertShopee(finalUrl, c);
   else if (store === 'aliexpress') result = await convertAliexpress(finalUrl, c);
   else if (store === 'awin') result = await convertAwin(finalUrl, c, domains);
@@ -512,7 +540,7 @@ export function configuredStores(credentials) {
     if (s === 'shopee') return !!(c.shopee?.appId && c.shopee?.secret);
     if (s === 'aliexpress') return !!(c.aliexpress?.appKey && c.aliexpress?.appSecret && c.aliexpress?.trackingId);
     if (s === 'awin') return !!((c.awin?.publisherId && c.awin?.token));
-    if (s === 'magalu') return !!c.magalu?.store;
+    if (s === 'magalu') return !!(c.magalu?.store || c.magalu?.sampleLink);
     return false;
   });
 }

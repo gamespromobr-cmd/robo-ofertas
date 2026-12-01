@@ -811,7 +811,7 @@ const CRED = {
   shopee: { title: 'Shopee', help: 'App ID e Secret da Shopee Affiliate Open Platform (affiliate.shopee.com.br → Open API). Também libera o garimpo da Shopee no Feed.', fields: [['appId', 'App ID'], ['secret', 'Secret', 'password'], ['subId', 'Sub ID (opcional)']] },
   aliexpress: { title: 'AliExpress', help: 'App Key, App Secret e Tracking ID do AliExpress Portals.', fields: [['appKey', 'App Key'], ['appSecret', 'App Secret', 'password'], ['trackingId', 'Tracking ID']] },
   awin: { title: 'Awin', help: 'ID de publisher e token da API (Awin → Toolbox → API Credentials). As lojas aprovadas entram sozinhas.', fields: [['publisherId', 'ID de publisher'], ['token', 'Token da API', 'password'], ['overrides', 'Lojas extras (dominio.com.br=ID)', 'textarea']] },
-  magalu: { title: 'Magalu', help: 'Nome da sua loja no Magazine Você.', fields: [['store', 'Nome da loja']] },
+  magalu: { title: 'Magalu', help: 'Parceiro Magalu: gere UM link de qualquer produto no app ou site do Parceiro Magalu e cole aqui. O robô lê a sua identificação (partner, promoter, tag) desse link e monta sozinho o link de qualquer produto da Magalu, sem abrir nada. Se usar a loja antiga do Magazine Você, pode pôr só o nome da loja.', fields: [['sampleLink', 'Um link seu do Parceiro Magalu'], ['store', 'Nome da loja no Magazine Você (opcional)']] },
 };
 async function pLojas() {
   const modes = S.cfg.linkModes || {};
