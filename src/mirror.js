@@ -125,6 +125,13 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   return { ok: true, text: out, productKeys, links, storeUrls: links.map((l) => l.final || l.from), title: firstTitle(out), price: parsePrice(text) };
 }
 
+// Menor preço de um post com várias ofertas (ignora o valor da parcela "12x de R$ ...")
+export function minPriceInText(t) {
+  const vals = [...String(t || '').matchAll(/(\d{1,2}\s*x\s*(?:de\s*)?)?R\$\s?([\d.]+(?:,\d{2})?)/gi)]
+    .filter((m) => !m[1]).map((m) => Number(m[2].replace(/\./g, '').replace(',', '.'))).filter((v) => v > 0);
+  return vals.length ? Math.min(...vals) : 0;
+}
+
 function firstTitle(t) {
   const line = (t || '').split('\n').map((l) => l.replace(/[*_~]/g, '').trim()).find((l) => l.length > 12 && !/https?:|R\$/.test(l));
   return line || 'Oferta';
@@ -252,7 +259,7 @@ export class Mirrorer {
           }
         }
         if (fotos.length > 1) {
-          const buf = await renderCollage(fotos.map((u, i) => ({ id: 'esp' + i, image_url: u })), { format: 'whatsapp' });
+          const buf = await renderCollage(fotos.map((u, i) => ({ id: 'esp' + i, image_url: u })), { format: 'whatsapp', minPrice: minPriceInText(text) });
           if (buf?.length > 3000) media = { type: 'image', buffer: buf };
         }
         const imgUrl = media ? null : fotos[0] || await storePhoto(built);

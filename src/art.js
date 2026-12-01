@@ -430,7 +430,7 @@ async function renderHeaderPhoto(offer, { format = 'whatsapp' } = {}) {
 }
 
 // ---------------- Colagem para listas (várias ofertas numa mensagem) ----------------
-export async function renderCollage(offers, { format = 'whatsapp' } = {}) {
+export async function renderCollage(offers, { format = 'whatsapp', minPrice } = {}) {
   const W = 1080;
   const H = format === 'instagram' ? 1920 : 1080;
   const c = createCanvas(W, H);
@@ -469,7 +469,46 @@ export async function renderCollage(offers, { format = 'whatsapp' } = {}) {
     const offset = ((cols - inRow) * cw) / 2;
     drawContain(ctx, im, 20 + offset + col * cw + gap / 2, top + r * ch + 10, cw - gap, ch - 20, 8);
   });
+  // Mais de uma oferta: etiqueta "A partir de R$ X" (o menor preço) no canto inferior direito
+  const prices = offers.map((o) => Number(o.price)).filter((p) => p > 0);
+  const min = Number(minPrice) > 0 ? Number(minPrice) : prices.length ? Math.min(...prices) : 0;
+  if (offers.length > 1 && min > 0) priceTag(ctx, W, H, min);
   return c.toBuffer('image/png');
+}
+
+function priceTag(ctx, W, H, value) {
+  const txt = value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/\s/g, ' ');
+  ctx.save();
+  ctx.font = '800 54px Poppins';
+  const pw = ctx.measureText(txt).width;
+  const w = Math.max(pw, 200) + 64;
+  const h = 118;
+  const x = W - w - 28;
+  const y = H - h - 28;
+  ctx.shadowColor = 'rgba(0,0,0,0.25)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  const g = ctx.createLinearGradient(x, y, x + w, y + h);
+  g.addColorStop(0, '#0B1220');
+  g.addColorStop(1, '#16233D');
+  ctx.fillStyle = g;
+  roundRect(ctx, x, y, w, h, 26);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.save();
+  roundRect(ctx, x, y, w, h, 26);
+  ctx.clip();
+  ctx.fillStyle = '#22D3EE';
+  ctx.fillRect(x, y, 12, h);
+  ctx.restore();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#22D3EE';
+  ctx.font = '600 26px Poppins';
+  ctx.fillText('A partir de', x + 36, y + 40);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 54px Poppins';
+  ctx.fillText(txt, x + 34, y + 96);
+  ctx.restore();
 }
 
 export async function collageFile(offers, opts = {}) {
