@@ -36,10 +36,13 @@ const brl = (n) => (n == null ? '' : 'R$ ' + Number(n).toLocaleString('pt-BR', {
 let extSeen = 0;
 
 // Grava o link da loja numa oferta (colado à mão, pelo favorito ou pela extensão) e já deixa pronta
+// Foto em tamanho grande (Magalu manda 470x352 no og:image; o mesmo arquivo existe em 1500 px)
+const bigImage = (u) => String(u || '').replace(/(a-static\.mlcdn\.com\.br\/)\d+p?x+\d+p?x?\//, '$11500x1500/');
+
 async function setOfferLink(id, rawUrl, rawImage, note) {
   let url = String(rawUrl || '').trim();
   if (!/^https?:\/\//.test(url)) throw new Error('cole um link começando com http');
-  const img = String(rawImage || '').trim();
+  const img = bigImage(String(rawImage || '').trim());
   if (/^https:\/\/[^\s"'<>]+$/.test(img)) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(img.slice(0, 600), id);
   const cfg = getConfig();
   const awinMap = await awinDomains(cfg.credentials.awin);
@@ -249,14 +252,14 @@ export function createServer({ wa }) {
   });
   // Fotos: ofertas com link da loja mas sem foto (o servidor é bloqueado pelo ML; o seu Chrome não)
   r.get('/ext/photos', (req, res) => {
-    const items = db.prepare(`SELECT id, product_url url FROM offers WHERE product_url IS NOT NULL AND image_url IS NULL AND status IN ('ok','sem_afiliacao')
+    const items = db.prepare(`SELECT id, product_url url FROM offers WHERE product_url IS NOT NULL AND image_url IS NULL AND image_path IS NULL AND store NOT IN ('mercadolivre','amazon') AND status IN ('ok','sem_afiliacao')
         AND created_at > ? AND COALESCE(photo_tries, 0) < 2 ORDER BY created_at DESC LIMIT 15`).all(Date.now() - 72 * 3600000);
     res.json({ items });
   });
   r.post('/ext/photo', (req, res) => {
     const id = Number(req.body.id);
     db.prepare('UPDATE offers SET photo_tries = COALESCE(photo_tries, 0) + 1 WHERE id = ?').run(id);
-    const img = String(req.body.image || '').trim();
+    const img = bigImage(String(req.body.image || '').trim());
     if (/^https:\/\/[^\s"'<>]+$/.test(img)) db.prepare('UPDATE offers SET image_url = ? WHERE id = ? AND image_url IS NULL').run(img.slice(0, 600), id);
     res.json({ ok: true });
   });

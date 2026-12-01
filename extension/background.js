@@ -60,9 +60,13 @@ async function tick(force = false) {
     if (s.auto || force) {
       const { items = [] } = await api('pending');
       for (const it of items.slice(0, MAX_POR_RODADA)) await resolveMinimized(it);
-      const { items: fotos = [] } = await api('photos');
-      for (const f of fotos) await photoOne(f);
       await refreshList();
+    }
+    // Fotos que faltam (Magalu e outras lojas que bloqueiam o servidor): só lê a página por trás,
+    // sem abrir aba nenhuma e sem mexer em link. Fica ligado mesmo com a correção automática desligada.
+    if (s.photos !== false) {
+      const { items: fotos = [] } = await api('photos');
+      for (const f of fotos.slice(0, 5)) await photoOne(f);
     }
     if (s.syncSession) await syncSessions();
   } catch (e) {
@@ -191,6 +195,8 @@ async function photoOne(f) {
     const html = (await r.text()).slice(0, 800000);
     const m = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
     image = m ? m[1].replace(/&amp;/g, '&') : '';
+    // Magalu: a foto do og:image vem pequena (470x352); pede a grande
+    image = image.replace(/(a-static\.mlcdn\.com\.br\/)\d+x\d+\//, '$11500x1500/');
   } catch (e) { console.warn('[robo] foto', f.url, e.message); }
   await api('photo', { id: f.id, image }).catch(() => {});
 }
@@ -272,6 +278,14 @@ async function quickResolve(item) {
     chrome.tabs.remove(tab.id).catch(() => {});
   }
   if (!finalUrl) return { error: 'o link não chegou numa loja em 20 s' };
+  // A página não mostrou a foto a tempo: lê a foto por trás (sem abrir aba)
+  if (!extra.image && !/amazon\.com\.br|mercadoli[bv]re/.test(finalUrl)) {
+    try {
+      const html = (await (await fetch(finalUrl, { credentials: 'include' })).text()).slice(0, 800000);
+      const m = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+      if (m && /^https:/.test(m[1])) extra.image = m[1].replace(/&amp;/g, '&');
+    } catch { /* segue sem */ }
+  }
   const r = await api('resolved', { id: item.id, orig: item.url, url: finalUrl, image: extra.image || '', installments: extra.installments, pix: extra.pix });
   return r.ok ? { ok: true, status: r.status } : { error: r.error || 'o robô não aceitou o link' };
 }
