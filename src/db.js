@@ -93,7 +93,8 @@ addColumn('coupons', 'min_value', 'TEXT');
 addColumn('offers', 'curation', 'TEXT'); // pendente | aprovada | descartada (fila de curadoria)
 addColumn('offers', 'curation_automation', 'INTEGER');
 addColumn('offers', 'pix', 'INTEGER DEFAULT 0');
-addColumn('offers', 'kind', 'TEXT'); // null = produto | campanha (notícia, página de ofertas, cupons) // preço é o do PIX (à vista)
+addColumn('offers', 'kind', 'TEXT');
+addColumn('offers', 'note_text', 'TEXT'); // avisos que vieram com a oferta ("Atenção ao prazo de entrega", "envio imediato"...) // null = produto | campanha (notícia, página de ofertas, cupons) // preço é o do PIX (à vista)
 addColumn('offers', 'bundle_key', 'TEXT'); // ofertas que vieram juntas num post com vários produtos
 addColumn('offers', 'list_label', 'TEXT'); // nome curto do item dentro da lista ("Digital + 2 Jogos")
 addColumn('offers', 'wp_post_id', 'INTEGER'); // oferta já publicada no site (não duplica)
@@ -107,6 +108,7 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS cta_lists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
 -- Memória de links já resolvidos: link encurtado/travado -> link da loja (reaproveitado por todos os grupos)
 CREATE TABLE IF NOT EXISTS resolved_links (url TEXT PRIMARY KEY, final_url TEXT, store TEXT, image_url TEXT, source TEXT, at INTEGER);
+CREATE TABLE IF NOT EXISTS mirror_waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER, mirror_id TEXT, source TEXT, text TEXT);
 CREATE TABLE IF NOT EXISTS ctas (id INTEGER PRIMARY KEY AUTOINCREMENT, list_id INTEGER, text TEXT NOT NULL, store TEXT);
 `);
 if (!db.prepare("SELECT 1 FROM templates WHERE kind = 'cupom' LIMIT 1").get()) {

@@ -1,10 +1,11 @@
+import { EventEmitter } from 'node:events';
 // Feed de Ofertas: recebe mensagens dos grupos monitorados, lê a oferta, acha o produto e calcula os selos.
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, IMAGES_DIR, logEvent } from './db.js';
 import { getConfig } from './store.js';
 import crypto from 'node:crypto';
-import { detectCampaign } from './parse.js';
+import { detectCampaign, extractNotes } from './parse.js';
 import { parseOfferText, parseCouponOnly, categorize, titleKey, CATEGORY_NAMES, splitMultiOffer, listItemTitle, titleSimilarity } from './parse.js';
 import {
   detectStore, expandUrl, isShortener, amazonAsin, mlItemId, shopeeIds, aliexpressId, awinDomains,
@@ -161,8 +162,12 @@ export function normUrl(u) {
     return x.toString().replace(/\/$/, '');
   } catch { return String(u || ''); }
 }
+// Avisa quem espera um link travado ser resolvido (espelhamento que ficou aguardando)
+export const linkEvents = new EventEmitter();
+
 export function rememberLink(raw, finalUrl, store, imageUrl, source) {
   if (!raw || !finalUrl) return;
+  setImmediate(() => linkEvents.emit('remembered', raw));
   db.prepare(`INSERT INTO resolved_links (url, final_url, store, image_url, source, at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(url) DO UPDATE SET final_url=excluded.final_url, store=excluded.store, image_url=COALESCE(excluded.image_url, resolved_links.image_url), source=excluded.source, at=excluded.at`)
     .run(normUrl(raw), finalUrl, store || null, imageUrl || null, source || null, Date.now());
@@ -335,6 +340,7 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
       if (!title) continue;
       const id = insertGroupOffer({ source, sourceName, text: it.text, p: { ...p, title, store: it.store || p.store }, bundle, label: it.label });
       if (id) ids.push(id.id);
+      if (id?.created) db.prepare('UPDATE offers SET note_text = ? WHERE id = ?').run(extractNotes(text, multi.title), id.id);
     }
     // A foto da lista (colagem) fica só para mostrar no Feed; não é usada para publicar (veja photoPolicy)
     const created = ids.filter((x) => !db.prepare('SELECT image_path FROM offers WHERE id = ?').get(x)?.image_path);
@@ -357,6 +363,7 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
   if (!p?.title || (!p.price && !p.urls.length)) return null;
   if (coupon && !p.price) return null;
   const id = insertGroupOffer({ source, sourceName, text, p });
+  if (id?.created) db.prepare('UPDATE offers SET note_text = ? WHERE id = ?').run(extractNotes(text, p.title), id.id);
   if (!id.created) return id.id;
 
   // Foto do post: só a da prévia de link direto da loja (é a foto da própria loja, em boa qualidade).

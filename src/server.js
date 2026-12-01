@@ -181,7 +181,9 @@ export function createServer({ wa }) {
     const cookie = String(req.body.cookie || '');
     if (!['mercadolivre', 'amazon'].includes(store) || cookie.length < 20 || cookie.length > 20000) return res.status(400).json({ error: 'dados inválidos' });
     const cfg = getConfig();
-    saveConfig({ ...cfg, credentials: { ...cfg.credentials, [store]: { ...cfg.credentials[store], cookie } } });
+    // Guarda também o "navegador" de onde veio a sessão: o robô usa o mesmo nas chamadas e a sessão cai menos
+    const ua = String(req.body.userAgent || '').slice(0, 300);
+    saveConfig({ ...cfg, credentials: { ...cfg.credentials, [store]: { ...cfg.credentials[store], cookie, ...(/^Mozilla\//.test(ua) ? { userAgent: ua } : {}) } } });
     logEvent('extensao', `sessão de ${store} atualizada pela extensão`);
     setTimeout(() => checkAll(wa).catch(() => {}), 2000);
     res.json({ ok: true });
@@ -202,6 +204,19 @@ export function createServer({ wa }) {
       const price = Number(b.price) || null;
       const img = String(b.image || '').trim();
       const configured = configuredStores(cfg.credentials).includes(store);
+      // Essa oferta já veio de um grupo? Completa a do grupo (foto, parcelas) e mantém o preço com cupom de lá
+      const clean = url.split('#')[0].split('?')[0];
+      const twin = db.prepare(`SELECT * FROM offers WHERE source = 'grupo' AND created_at > ? AND product_url IS NOT NULL
+          AND (product_url = ? OR product_url LIKE ?) ORDER BY created_at DESC LIMIT 1`).get(Date.now() - 48 * 3600000, clean, clean + '%');
+      if (twin) {
+        const okImg = /^https:\/\/[^\s"'<>]+$/.test(img) ? img.slice(0, 600) : null;
+        db.prepare(`UPDATE offers SET image_url = COALESCE(image_url, ?), installments = COALESCE(installments, ?), pix = MAX(COALESCE(pix,0), ?),
+            old_price = COALESCE(old_price, ?), updated_at = ? WHERE id = ?`)
+          .run(okImg, parseInstallments(String(b.installments || '')), b.pix ? 1 : 0, Number(b.oldPrice) || null, Date.now(), twin.id);
+        try { (await import('./photos.js')).sharePhotos(); } catch { /* segue */ }
+        logEvent('extensao', `oferta capturada completou a do grupo: ${twin.title}`, { store });
+        return res.json({ id: twin.id, status: 'ok', store, note: `essa oferta já estava no Feed (de ${twin.source_name || 'um grupo'}): completei a foto e mantive o preço com cupom de lá` });
+      }
       const id = addOffer({
         source: 'extensao', sourceName: 'Extensão (capturada)', title, store, price, oldPrice: Number(b.oldPrice) || null,
         coupon: String(b.coupon || '').trim() || null, image: /^https:\/\/[^\s"'<>]+$/.test(img) ? img.slice(0, 600) : null,

@@ -41,7 +41,7 @@ async function mlPhotoCookie(productUrl) {
     if (/\/gz\/account-verification|\/jms\/.*\/lgz\/login|registration/.test(u.pathname)) throw Object.assign(new Error('o ML pediu verificação/login'), { session: true });
     const res = await fetch(current, {
       redirect: 'manual',
-      headers: { cookie, 'user-agent': UA, 'accept-language': 'pt-BR,pt;q=0.9', accept: 'text/html' },
+      headers: { cookie, 'user-agent': getConfig().credentials.mercadolivre?.userAgent || UA, 'accept-language': 'pt-BR,pt;q=0.9', accept: 'text/html' },
       signal: AbortSignal.timeout(15000),
     });
     const loc = res.headers.get('location');
@@ -87,6 +87,18 @@ export async function fillMlPhotos(limit = 10) {
   return ok;
 }
 
+// A mesma loja/produto já tem foto em outra oferta (de outro grupo, capturada pela extensão...): usa ela
+export function sharePhotos() {
+  return db.prepare(`UPDATE offers SET image_url = (
+      SELECT x.image_url FROM offers x WHERE x.image_url IS NOT NULL AND x.id != offers.id
+        AND (x.product_url = offers.product_url OR (offers.product_key IS NOT NULL AND x.product_key = offers.product_key))
+      ORDER BY x.created_at DESC LIMIT 1)
+    WHERE image_url IS NULL AND image_path IS NULL AND product_url IS NOT NULL AND created_at > ?
+      AND EXISTS (SELECT 1 FROM offers x WHERE x.image_url IS NOT NULL AND x.id != offers.id
+        AND (x.product_url = offers.product_url OR (offers.product_key IS NOT NULL AND x.product_key = offers.product_key)))`)
+    .run(Date.now() - 72 * 3600000).changes;
+}
+
 // Ofertas do ML que ficaram sem foto (ex.: a sessão estava caída quando chegaram) ganham novas tentativas
 export function retryMlPhotos() {
   return db.prepare(`UPDATE offers SET srv_photo_tries = 0 WHERE store = 'mercadolivre' AND image_url IS NULL AND product_url IS NOT NULL
@@ -95,7 +107,7 @@ export function retryMlPhotos() {
 
 export class PhotoRunner {
   start() {
-    const run = () => fillMlPhotos().catch((e) => console.error('[fotos]', e.message));
+    const run = () => { try { sharePhotos(); } catch { /* segue */ } return fillMlPhotos().catch((e) => console.error('[fotos]', e.message)); };
     setTimeout(() => { retryMlPhotos(); run(); }, 30000);
     setInterval(run, 5 * 60000).unref();
     setInterval(retryMlPhotos, 3 * 3600000).unref();

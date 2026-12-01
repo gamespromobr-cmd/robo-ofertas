@@ -204,7 +204,7 @@ async function syncSessions() {
     if (!cookies.some((c) => must.test(c.name))) { out[store] = 'não logado'; continue; }
     const header = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
     if (lastSent[store] === header) { out[store] = 'sem mudança'; continue; }
-    await api('session', { store, cookie: header });
+    await api('session', { store, cookie: header, userAgent: navigator.userAgent });
     lastSent[store] = header;
     out[store] = 'atualizado';
   }
@@ -247,9 +247,9 @@ async function quickResolve(item) {
       };
       chrome.tabs.onUpdated.addListener(onUpd);
     });
-    // Amazon e Mercado Livre: o robô pega a foto sozinho (código do produto / API), então fecha na hora.
-    // Shopee e outras: espera a foto aparecer na página (até 6 s) e já manda junto.
-    if (finalUrl && !/amazon\.com\.br|mercadoli[bv]re/.test(new URL(finalUrl).hostname)) {
+    // Amazon: o robô monta a foto pelo código do produto, então fecha na hora.
+    // Mercado Livre, Shopee e outras: espera a foto aparecer na página (até 6 s) e já manda junto.
+    if (finalUrl && !/amazon\.com\.br/.test(new URL(finalUrl).hostname)) {
       const until = Date.now() + 6000;
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 800));

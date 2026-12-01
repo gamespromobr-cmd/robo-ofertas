@@ -6,7 +6,8 @@ import {
   extractUrls, hasBlockedWord, passesPriceFilter, handleMentions, applyReplacements, tidy, parsePrice,
 } from './text.js';
 import { convertLink, awinDomains, detectStore, isShortener, amazonAsin } from './links.js';
-import { amazonImage, rememberedFinal } from './feed.js';
+import { amazonImage, rememberedFinal, linkEvents } from './feed.js';
+import { db as mdb } from './db.js';
 import { renderArt, renderCollage, renderCampaign } from './art.js';
 import { detectCampaign, splitMultiOffer } from './parse.js';
 import { fetchProductInfo } from './search.js';
@@ -108,7 +109,8 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   if (out.includes(FAIL)) {
     // Post com várias versões e algum link travado: não sai pela metade. Fica no Feed para você
     // clicar em "Resolver todos" e publicar junto (com a colagem das fotos).
-    if (splitMultiOffer(text) && !m.dropFailed) return { ok: false, reason: 'tem link travado numa das versões: resolva no Feed (🔓 Resolver todos) e publique junto' };
+    if (splitMultiOffer(text) && !m.dropFailed) return { ok: false, waiting: true, reason: 'tem link travado: fica aguardando. Assim que você resolver os links no Feed (🔓), sai sozinho no formato original' };
+    if (!converted && !m.dropFailed) return { ok: false, waiting: true, reason: 'link travado: fica aguardando. Assim que você resolver no Feed (🔓), sai sozinho no formato original' };
     if (splitMultiOffer(text)) {
       out = out.split(/\n[ \t]*\n/).filter((b) => !(b.includes(FAIL) && !/https?:\/\//.test(b.replaceAll(FAIL, '')))).join('\n\n');
     }
@@ -167,6 +169,25 @@ export class Mirrorer {
     this.sendToGroup = sendToGroup; // async (jid, { text, image, video, linkPreview })
     this.pending = new Map(); // `${mirrorId}|${source}` -> { timer, lastSentAt, latest }
     this.queue = Promise.resolve();
+    // Mensagem que esperava link travado: quando você resolve (extensão/Feed), sai no formato original
+    linkEvents.on('remembered', () => {
+      clearTimeout(this.waitTimer);
+      this.waitTimer = setTimeout(() => this.retryWaiting(), 3000); // junta vários resolvidos em sequência
+    });
+  }
+
+  retryWaiting() {
+    const cfg = getConfig();
+    mdb.prepare('DELETE FROM mirror_waiting WHERE created_at < ?').run(Date.now() - 12 * 3600000);
+    for (const w of mdb.prepare('SELECT * FROM mirror_waiting ORDER BY created_at').all()) {
+      const locked = extractUrls(w.text).filter((u) => LOCKED_HOST.test(u.url));
+      if (locked.some((u) => !rememberedFinal(u.url))) continue; // ainda falta resolver algum
+      const mirror = cfg.mirrors.find((x) => String(x.id) === String(w.mirror_id) && x.enabled);
+      mdb.prepare('DELETE FROM mirror_waiting WHERE id = ?').run(w.id);
+      if (!mirror) continue;
+      addHistory({ mirror: mirror.name, status: 'liberada', reason: 'links travados resolvidos: indo para a fila', preview: w.text.slice(0, 120) });
+      this.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: w.text, getMedia: null, mediaType: null, source: w.source });
+    }
   }
 
   async onGroupMessage({ source, text, getMedia, mediaType, imageHash, fromPreview }) {
@@ -215,7 +236,7 @@ export class Mirrorer {
     this.queue = this.queue.then(() => this.process(item)).catch((e) => console.error('[mirror]', e));
   }
 
-  async process({ m, text, getMedia, mediaType, imageHash }) {
+  async process({ m, text, getMedia, mediaType, imageHash, source }) {
     const cfg = getConfig();
     const preview = text?.slice(0, 160);
     let built;
@@ -225,7 +246,8 @@ export class Mirrorer {
       built = { ok: false, reason: `erro: ${e.message}` };
     }
     if (!built.ok) {
-      addHistory({ mirror: m.name, status: 'ignorada', reason: built.reason, preview });
+      addHistory({ mirror: m.name, status: built.waiting ? 'aguardando' : 'ignorada', reason: built.reason, preview });
+      if (built.waiting) mdb.prepare('INSERT INTO mirror_waiting (created_at, mirror_id, source, text) VALUES (?, ?, ?, ?)').run(Date.now(), String(m.id), source || '', text);
       return;
     }
 

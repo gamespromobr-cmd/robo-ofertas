@@ -88,6 +88,9 @@ export function renderTemplate(body, offer, link) {
     cta,
     categoria: offer.category || '',
   };
+  // Avisos que vieram com a oferta (prazo de entrega, envio imediato...): vão no fim, se o template não tiver {observacao}
+  vars.observacao = offer.note_text || '';
+  if (vars.observacao && !/\{observacao\}/.test(body)) body = `${body.trimEnd()}\n\n{observacao}`;
   // Template sem {parcelamento}: coloca a linha das parcelas logo depois do preço (a oferta original tinha)
   if (vars.parcelamento && !/\{parcelamento\}/.test(body)) {
     const lines = body.split('\n');
@@ -271,6 +274,9 @@ export async function buildList(offerIds, { title } = {}) {
     else if (list.length) blocks[0] += ` - (${storeLabel(store)})`;
     blocks.push(...items);
   }
+  // Avisos que vieram com a lista original (prazo de entrega, envio imediato...)
+  const notes = [...new Set(offers.map((o) => o.note_text).filter(Boolean))];
+  if (notes.length) blocks.push(notes.join('\n'));
   return { title, text: blocks.join('\n\n'), offers, skipped };
 }
 

@@ -41,7 +41,7 @@ export async function fetchHubPage(cookie, offset = 0) {
   const res = await fetch(HUB, {
     method: 'POST',
     headers: {
-      cookie, 'content-type': 'application/json', accept: 'application/json', 'user-agent': UA,
+      cookie, 'content-type': 'application/json', accept: 'application/json', 'user-agent': getConfig().credentials.mercadolivre?.userAgent || UA,
       origin: 'https://www.mercadolivre.com.br', referer: 'https://www.mercadolivre.com.br/afiliados/hub',
     },
     body: JSON.stringify(offset ? { offset } : {}),

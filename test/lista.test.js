@@ -355,10 +355,20 @@ test('espelho: post com versão travada não sai pela metade (fica no Feed); com
     const c2 = { ...getConfig(), credentials: { ...getConfig().credentials, amazon: { tag: 'gp-20' } } };
     const r0 = await buildOffer(t, { stores: ['amazon'], sites: 'remove' }, c2);
     assert.equal(r0.ok, false);
-    assert.match(r0.reason, /Resolver todos/);
+    assert.equal(r0.waiting, true);
     const r = await buildOffer(t, { stores: ['amazon'], sites: 'remove', dropFailed: true }, c2);
     assert.equal(r.ok, true);
     assert.match(r.text, /PS4 👉 https?:\/\/\S+\nR\$ 59,90/);
     assert.doesNotMatch(r.text, /97,90|157,17|Versão do Diretor|desconto\.games/);
   } finally { globalThis.fetch = orig; }
+});
+
+test('avisos da oferta (prazo de entrega, envio imediato) são guardados', async () => {
+  const { extractNotes, splitMultiOffer } = await import('../src/parse.js');
+  const t = '*🚨 Atenção ao prazo de entrega!*\n\n*Bundle Console PlayStation 5 Slim Digital + 2 Jogos*\n\nAmazon\n👉 https://desconto.games/NAnMzpv\nR$ 4.249,00 em até 12x\n\nKaBuM!\n👉 https://desconto.games/u5VECZD\nR$ 4.299,00 em até 10x\n\nNa Amazon, o produto está com previsão de entrega após o Natal. Já na KaBuM!, o envio é imediato, sendo a melhor opção para quem deseja receber o console mais rápido!';
+  const n = extractNotes(t, splitMultiOffer(t)?.title || 'Bundle Console PlayStation 5 Slim Digital + 2 Jogos');
+  assert.match(n, /Atenção ao prazo de entrega/);
+  assert.match(n, /envio é imediato/);
+  assert.doesNotMatch(n, /Bundle Console|R\$|desconto\.games|^Amazon$/m);
+  assert.equal(extractNotes('*Mouse Gamer X*\n👉 https://amzn.to/a\nR$ 99,90\nCorre!'), null);
 });

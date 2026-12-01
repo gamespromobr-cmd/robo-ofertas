@@ -343,10 +343,10 @@ export async function resolveMlSocial(socialUrl) {
   return url;
 }
 
-async function mlCsrf(productUrl, cookie) {
+async function mlCsrf(productUrl, cookie, ua = UA) {
   let token = (cookie.match(/(?:^|;\s*)_csrf=([^;]+)/) || [])[1] || '';
   try {
-    const page = await fetch(productUrl, { headers: { cookie, 'user-agent': UA }, signal: AbortSignal.timeout(15000) });
+    const page = await fetch(productUrl, { headers: { cookie, 'user-agent': ua }, signal: AbortSignal.timeout(15000) });
     if (page.ok) {
       const html = await page.text();
       const m = html.match(/csrfToken["']?\s*[:=]\s*["']([^"']+)["']/) || html.match(/name="csrf-token"\s+content="([^"]+)"/);
@@ -420,7 +420,7 @@ async function convertMercadoLivreOficial(finalUrl, cred) {
   let url = finalUrl;
   if (isMlSocial(url)) url = await resolveMlSocial(url);
   url = cleanMlUrl(url);
-  const csrf = await mlCsrf(url, cookie);
+  const csrf = await mlCsrf(url, cookie, cred.userAgent || UA);
   const res = await fetch(cred.endpoint || 'https://www.mercadolivre.com.br/affiliate-program/api/v2/stripe/user/links', {
     method: 'POST',
     headers: {
@@ -430,7 +430,8 @@ async function convertMercadoLivreOficial(finalUrl, cred) {
       cookie,
       referer: url,
       origin: 'https://produto.mercadolivre.com.br',
-      'user-agent': UA,
+      // Mesmo navegador de onde veio a sessão: o ML derruba menos a sessão quando o "aparelho" não muda
+      'user-agent': cred.userAgent || UA,
     },
     body: JSON.stringify({ url, tag: cred.tag || undefined }),
     signal: AbortSignal.timeout(15000),
@@ -450,7 +451,7 @@ export async function amazonShortUrl(longUrl, cred, { noCache = false } = {}) {
   if (!noCache && amazonShortCache.has(longUrl)) return amazonShortCache.get(longUrl);
   const qs = new URLSearchParams({ longUrl, marketplaceId: '526970', storeId: cred.tag });
   const res = await fetch(`https://www.amazon.com.br/associates/sitestripe/getShortUrl?${qs}`, {
-    headers: { cookie: normalizeCookie(cred.cookie), 'user-agent': UA, accept: 'application/json', referer: longUrl },
+    headers: { cookie: normalizeCookie(cred.cookie), 'user-agent': cred.userAgent || UA, accept: 'application/json', referer: longUrl },
     redirect: 'manual',
     signal: AbortSignal.timeout(15000),
   });

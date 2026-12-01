@@ -67,7 +67,7 @@ export function parseOfferText(text) {
   const lines = noLinks.split('\n').map((l) => l.trim()).filter(Boolean);
 
   // Título: primeira linha em *negrito*, senão a primeira linha "de verdade"
-  const hype = (l) => HYPE_LINE.test(stripEmoji(l).replace(/[*_~]/g, '').trim());
+  const hype = (l) => { const n = stripEmoji(l).replace(/[*_~]/g, '').trim(); return HYPE_LINE.test(n) || NOTICE_LINE.test(n); };
   let titleLine = lines.find((l) => /^\*[^*]{6,}\*/.test(stripEmoji(l)) && !hype(l) && !/^\*?\s*(r\$|cupom)/i.test(stripEmoji(l).replace(/^\*/, '')));
   if (!titleLine) titleLine = lines.find((l) => stripEmoji(l).length >= 8 && !hype(l) && !NOISE_LINE.test(stripEmoji(l)) && !/R\$\s?\d/.test(l));
   let title = titleLine ? stripEmoji(titleLine).replace(/[*_~]/g, '').trim() : null;
@@ -207,6 +207,8 @@ function storeHeader(line) {
  * Divide uma mensagem com vários produtos em itens. Devolve null quando é uma oferta só.
  * { title, items: [{ label, store, text }] }
  */
+// "Atenção ao prazo de entrega!" e parecidos: é aviso, não é o nome do produto
+const NOTICE_LINE = /^(aten[cç][aã]o|aviso|importante|fique de olho)\b/i;
 const HYPE_LINE = /^(ainda (est[aá]|t[aá]) dispon[ií]vel|voltou|corre+|aproveita|baixou|imperd[ií]vel|olha (isso|s[oó])|bora|urgente|rel[aâ]mpago|[uú]ltimas unidades|pre[cç]o caiu|caiu|achado|chegou|novidade|oferta)[!.\s]*$/i;
 
 export function splitMultiOffer(text) {
@@ -268,7 +270,7 @@ export function splitMultiOffer(text) {
   if (items.length < 2) return null;
 
   // Título: pula frases de chamada ("Ainda está disponível!!", "Voltou!", "Corre!") e prefere a linha em negrito
-  const hdr = header.filter((l) => !HYPE_LINE.test(stripEmoji(l).replace(/[*_~]/g, '').trim()));
+  const hdr = header.filter((l) => { const n = stripEmoji(l).replace(/[*_~]/g, '').trim(); return !HYPE_LINE.test(n) && !NOTICE_LINE.test(n); });
   let title = (hdr.find((l) => /^\*[^*]{6,}\*/.test(stripEmoji(l))) ? cleanLabel(hdr.find((l) => /^\*[^*]{6,}\*/.test(stripEmoji(l)))) : null)
     || hdr.map(cleanLabel).filter(Boolean)[0] || header.map(cleanLabel).filter(Boolean)[0] || '';
   const headerStore = storeFromText((title.match(/\(([^()]{2,30})\)\s*$/) || [])[1] || '');
@@ -307,4 +309,27 @@ export function detectCampaign(text) {
   ])].filter((c) => !/^(CUPOM|LINK|OFERTA)$/i.test(c));
   const highlights = lines.slice(1).filter((l) => /%\s?off|ganhe|gr[aá]tis|at[eé]\s*\d+%/i.test(l) && !/^cupom/i.test(l)).slice(0, 4);
   return { title, store: storeFromText(text), coupons, highlights, links: links.map((u) => u.url) };
+}
+
+
+// Avisos e informações que vêm junto com a oferta e valem a pena repassar:
+// "🚨 Atenção ao prazo de entrega!", "Na Amazon, o produto está com previsão de entrega após o Natal..."
+// Fica de fora: título, links, preços, cupom, rótulos curtos (PS4, Amazon), chamadas ("Corre!") e convite de grupo.
+export function extractNotes(text, title = '') {
+  const norm = (s) => stripEmoji(String(s)).replace(/[*_~`]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const t = norm(title).split(' — ')[0];
+  const out = [];
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    const n = norm(line);
+    if (n.length < 14) continue;
+    if (/https?:\/\/|www\./i.test(line) || /R\$\s?\d/.test(line)) continue;
+    if (/cupo(m|ns)|resgat|compre aqui|link (do|da)|clique|grupo|canal|whatsapp|telegram|instagram|siga|compartilh|indique|parcel|sem juros|frete gr[aá]tis/i.test(n)) continue;
+    if (HYPE_LINE.test(n)) continue;
+    if (t && (n === t || n.startsWith(t) || t.startsWith(n))) continue;
+    if (/^\*[^*]+\*$/.test(stripEmoji(line)) && !/aten[cç][aã]o|aviso|importante|prazo|entrega|estoque/i.test(n)) continue; // título em negrito
+    if (!/[.!?:]$/.test(n) && !/aten[cç][aã]o|aviso|importante|prazo|entrega|envio|estoque|pr[eé]-venda|lan[cç]amento|previs[aã]o/i.test(n) && n.split(' ').length < 6) continue;
+    out.push(line);
+  }
+  return out.slice(0, 4).join('\n') || null;
 }
