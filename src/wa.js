@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import makeWASocket, {
-  useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, downloadMediaMessage, Browsers,
+  useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, downloadMediaMessage, Browsers,
   jidNormalizedUser, areJidsSameUser,
 } from 'baileys';
 import { DATA_DIR } from './store.js';
@@ -31,11 +31,16 @@ export class WhatsApp {
     fs.mkdirSync(AUTH_DIR, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     let version;
+    // Versão atual do WhatsApp Web (a lista da biblioteca fica velha e o WhatsApp recusa com código 405)
     try {
-      ({ version } = await fetchLatestBaileysVersion());
-    } catch {
-      /* usa a versão padrão da biblioteca */
+      const r = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10000) });
+      if (r?.isLatest) version = r.version;
+    } catch { /* tenta a da biblioteca */ }
+    if (!version) {
+      try { ({ version } = await fetchLatestBaileysVersion()); } catch { /* usa a padrão */ }
     }
+    if (this.retry === 0 || this.lastVersion !== String(version)) console.log('[wa] versão do WhatsApp Web:', String(version));
+    this.lastVersion = String(version);
     const sock = makeWASocket({
       version,
       auth: state,
