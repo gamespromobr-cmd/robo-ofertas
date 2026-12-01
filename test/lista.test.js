@@ -372,3 +372,11 @@ test('avisos da oferta (prazo de entrega, envio imediato) são guardados', async
   assert.doesNotMatch(n, /Bundle Console|R\$|desconto\.games|^Amazon$/m);
   assert.equal(extractNotes('*Mouse Gamer X*\n👉 https://amzn.to/a\nR$ 99,90\nCorre!'), null);
 });
+
+test('fotos do ML pela lista Minhas recomendações: lê produto e foto', async () => {
+  const { parseListPhotos, mlCode } = await import('../src/mllist.js');
+  const html = '{"metadata":{"id":"MLB111","product_id":"MLB2097193552","url":"x"},"pictures":{"pictures":[{"id":"836773-MLA113000722584_072026"}]}}';
+  assert.equal(parseListPhotos(html).MLB2097193552, 'https://http2.mlstatic.com/D_NQ_NP_2X_836773-MLA113000722584_072026-O.webp');
+  assert.equal(mlCode('https://www.mercadolivre.com.br/gta/p/MLB2097193552?x=1'), 'MLB2097193552');
+  assert.equal(mlCode('https://produto.mercadolivre.com.br/MLB-123456789-x-_JM'), 'MLB123456789');
+});

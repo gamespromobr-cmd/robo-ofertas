@@ -385,12 +385,13 @@ export function createServer({ wa }) {
   }));
 
   // Extensão do Chrome: baixar já configurada e ver se está ligada
-  r.get('/api/ext-status', h(() => ({
+  r.get('/api/ext-status', h(async () => ({
     lastSeen: extSeen, hours: Number(getConfig().extQueueHours || 12),
     pending: db.prepare("SELECT COUNT(*) n FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries,0) < 2").get(Date.now() - Number(getConfig().extQueueHours || 12) * 3600000).n,
     memory: db.prepare('SELECT COUNT(*) n FROM resolved_links').get().n,
     blocked: blockedHosts(),
     mlPhoto: mlPhotoState,
+    mlList: (await import('./mllist.js')).mlListState,
     mlSession: !!getConfig().credentials.mercadolivre?.cookie,
     alertPhone: !!getConfig().alerts?.phone,
   })));

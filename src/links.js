@@ -343,7 +343,7 @@ export async function resolveMlSocial(socialUrl) {
   return url;
 }
 
-async function mlCsrf(productUrl, cookie, ua = UA) {
+export async function mlCsrf(productUrl, cookie, ua = UA) {
   let token = (cookie.match(/(?:^|;\s*)_csrf=([^;]+)/) || [])[1] || '';
   try {
     const page = await fetch(productUrl, { headers: { cookie, 'user-agent': ua }, signal: AbortSignal.timeout(15000) });

@@ -107,7 +107,12 @@ export function retryMlPhotos() {
 
 export class PhotoRunner {
   start() {
-    const run = () => { try { sharePhotos(); } catch { /* segue */ } return fillMlPhotos().catch((e) => console.error('[fotos]', e.message)); };
+    const run = async () => {
+      try { sharePhotos(); } catch { /* segue */ }
+      // 1º pela lista "Minhas recomendações" (a página do produto do ML bloqueia o servidor)
+      try { await (await import('./mllist.js')).fillMlPhotosFromList(10); } catch (e) { console.error('[fotos lista]', e.message); }
+      return fillMlPhotos().catch((e) => console.error('[fotos]', e.message));
+    };
     setTimeout(() => { retryMlPhotos(); run(); }, 30000);
     setInterval(run, 5 * 60000).unref();
     setInterval(retryMlPhotos, 3 * 3600000).unref();
