@@ -352,7 +352,7 @@ async function publishBundle(key) {
   if (chip) { toggleChip(chip, false); pubMode(ids); }
 }
 function selBundle(key) { (S.feedRows || []).filter((o) => o.bundle_key === key && o.status === 'ok').forEach((o) => { feedSel.add(o.id); const c = document.querySelector(`#of-${o.id} .ck`); if (c) c.checked = true; $(`#of-${o.id}`)?.classList.add('sel'); }); renderBulk(); toast('Itens da lista com link selecionados. Use "Publicar selecionadas" → Juntar numa lista.'); }
-function toggleSel(id, on) { on ? feedSel.add(id) : feedSel.delete(id); $(`#of-${id}`)?.classList.toggle('sel', on); renderBulk(); }
+function toggleSel(id, on) { if (on && feedSel.size === 6) toast('Mais de 6: a lista leva todos no texto, mas a colagem mostra só as 6 primeiras fotos'); on ? feedSel.add(id) : feedSel.delete(id); $(`#of-${id}`)?.classList.toggle('sel', on); renderBulk(); }
 function renderBulk() { const b = $('#bulk'); if (!b) return; b.style.display = feedSel.size ? 'flex' : 'none'; b.querySelector('b').textContent = feedSel.size; }
 async function ignoreOffer(id) { await guard(async () => { await api(`offer/${id}/ignore`, {}); $(`#of-${id}`)?.remove(); }); }
 // Busca do produto no site da loja (abre no seu navegador) para achar o link quando o grupo usa link protegido

@@ -455,17 +455,19 @@ export async function renderCollage(offers, { format = 'whatsapp' } = {}) {
   const areaH = H - top - 30;
   const n = imgs.length;
   if (!n) return c.toBuffer('image/png');
-  const cols = n === 1 ? 1 : n <= 4 ? 2 : 3;
+  // Até 3 fotos: lado a lado numa linha só (bem grandes). 4: 2x2. 5 e 6: 3 por linha.
+  const cols = n <= 3 ? n : n === 4 ? 2 : 3;
   const rows = Math.ceil(n / cols);
-  const cw = (W - 60) / cols;
+  const gap = n <= 3 ? 16 : 20;
+  const cw = (W - 40) / cols;
   const ch = areaH / rows;
   imgs.forEach((im, i) => {
     const r = Math.floor(i / cols);
-    let col = i % cols;
+    const col = i % cols;
     // Última linha incompleta fica centralizada
     const inRow = r === rows - 1 ? n - r * cols : cols;
     const offset = ((cols - inRow) * cw) / 2;
-    drawContain(ctx, im, 30 + offset + col * cw + 20, top + r * ch + 15, cw - 40, ch - 30, 2);
+    drawContain(ctx, im, 20 + offset + col * cw + gap / 2, top + r * ch + 10, cw - gap, ch - 20, 8);
   });
   return c.toBuffer('image/png');
 }
