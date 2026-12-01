@@ -95,8 +95,10 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
       }
     } catch (e) {
       // Se uma loja ligada falhar, não posta: senão sairia o link de outra pessoa
-      const store = detectStore(u.url) || (isShortener(u.url) ? 'encurtador' : null);
-      if (store && !m.dropFailed) return { ok: false, reason: `falha ao converter ${u.url}: ${e.message}` };
+      // Link travado que JÁ foi resolvido: o problema é na conversão da loja (sessão, link da Magalu...), não no link
+      const known = rememberedFinal(u.url);
+      const store = detectStore(u.url) || (known ? detectStore(known) || 'loja' : null) || (isShortener(u.url) ? 'encurtador' : null);
+      if (store && !m.dropFailed) return { ok: false, reason: `falha ao converter ${known ? `(${store}) ` : ''}${u.url}: ${e.message}` };
       // Link travado (página de verificação, como o desconto.games): marca para tratar a versão inteira.
       // Outro link que não abriu: some da mensagem (pode ser link de afiliado de outro grupo)
       replacement = LOCKED_HOST.test(u.url) ? FAIL : (m.sites === 'replace' && cfg.profile.site ? cfg.profile.site : '');

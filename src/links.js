@@ -159,7 +159,11 @@ export async function magaluParams(cred) {
   if (!sample) return null;
   if (magaluParamsCache.has(sample)) return magaluParamsCache.get(sample);
   let final = sample;
-  if (!/[?&](partner_id|promoter_id|utm_source|tag)=/i.test(sample)) final = await expandUrl(sample);
+  if (!/[?&](partner_id|promoter_id|utm_source|tag)=/i.test(sample)) {
+    try { final = await expandUrl(sample); } catch (e) {
+      throw new Error(`não consegui abrir o seu link do Parceiro Magalu (${e.message}): abra ele no navegador e cole em Programas de Afiliado o endereço completo da barra`);
+    }
+  }
   const u = new URL(final);
   const params = new URLSearchParams();
   for (const [k, v] of u.searchParams) if (!/^(srsltid|gclid|fbclid|_ga|seller_id|sku)$/i.test(k)) params.set(k, v);
