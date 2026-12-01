@@ -512,12 +512,18 @@ export function listFeed(q = {}) {
   if (q.games === '1') where.push('is_games = 1');
   if (q.badge) { where.push('badge = ?'); args.push(q.badge); }
   if (q.minDiscount) { where.push('discount >= ?'); args.push(Number(q.minDiscount)); }
+  if (q.minPrice) { where.push('price >= ?'); args.push(Number(q.minPrice)); }
   if (q.maxPrice) { where.push('price <= ?'); args.push(Number(q.maxPrice)); }
   if (q.q) { where.push('title LIKE ?'); args.push(`%${q.q}%`); }
   if (q.source) { where.push('source_jid = ?'); args.push(q.source); }
   if (q.published === '1') where.push('published_count > 0');
   // Abas do Feed: Geral = ofertas dos grupos (e capturadas uma a uma); Garimpo = ofertas garimpadas pela extensão, por loja
   if (q.origin === 'geral' || q.origin === '' || q.origin == null) { where.push("source NOT IN ('garimpo', 'ml_hub')"); }
+  else if (q.origin === 'garimpo_dia') {
+    // Garimpo do Dia: tudo o que foi garimpado hoje (desde a meia-noite de Brasília), de todas as lojas
+    const day = 86400000; const br = 3 * 3600000;
+    where.push("source = 'garimpo'", 'created_at >= ?'); args.push(Date.now() - ((Date.now() - br) % day));
+  }
   else if (String(q.origin).startsWith('garimpo')) { where.push("source = 'garimpo'"); const st = String(q.origin).split(':')[1]; if (st) { where.push('store = ?'); args.push(st); } }
   else if (q.origin !== 'todas') { where.push('source = ?'); args.push(q.origin); }
   const order = q.published === '1' ? 'last_published_at DESC' : q.sort === 'desconto' ? 'discount DESC NULLS LAST, created_at DESC'

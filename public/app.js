@@ -206,13 +206,15 @@ function feedFilters() {
     <select id="f-sort" onchange="applyFeed()">${opt([['recentes', 'Mais recentes'], ['desconto', 'Maior desconto'], ['menor_preco', 'Menor preço']], q.sort)}</select>
     <select id="f-status" onchange="applyFeed()">${opt([['todas_afiliaveis', 'Todas as ofertas (minhas lojas)'], ['prontas', 'Prontas para publicar'], ['sem_link', 'Precisam do link'], ['sem_afiliacao', 'Lojas sem afiliação']], q.status)}</select>
     <select id="f-badge" onchange="applyFeed()">${opt([['', 'Qualquer selo'], ['imperdivel', 'Imperdível'], ['excelente', 'Excelente'], ['bom', 'Bom preço']], q.badge)}</select>
+    <select id="f-disc" onchange="applyFeed()">${opt([['', 'Qualquer desconto'], [10, '10% ou mais'], [20, '20% ou mais'], [30, '30% ou mais'], [50, '50% ou mais']], q.minDiscount || '')}</select>
+    <span class="price-range"><input type="number" id="f-pmin" min="0" step="1" placeholder="R$ mín." value="${esc(q.minPrice || '')}" onchange="applyFeed()" style="width:90px"> – <input type="number" id="f-pmax" min="0" step="1" placeholder="R$ máx." value="${esc(q.maxPrice || '')}" onchange="applyFeed()" style="width:90px"></span>
   </div></div>
   <div class="legend">${Object.entries(BADGE).map(([k, [t, d]]) => `<span><span class="bdg b-${k}">${t}</span> ${d}</span>`).join('')}
    <span style="margin-left:auto" class="muted" id="f-count">Atualizando em ${FEED_EVERY}s</span><button class="btn sm" id="lockAll" title="Resolve pela extensão, um por um, os links travados (desconto.games e outros) das ofertas que estão na tela. Cada aba abre em segundo plano e fecha na hora." onclick="resolveAllLocked(this)">🔓 Resolver travados</button><button class="btn ghost sm" onclick="loadFeedGrid()">Atualizar</button></div>`;
 }
 async function mlHubSync(b) { b.disabled = true; await guard(async () => { const r = await api('mlhub/sync', {}); toast(`${r.added} oferta(s) nova(s) do ML`); loadFeedGrid(); }); b.disabled = false; }
 function applyFeed(quiet) {
-  feedQuery = { origin: feedQuery.origin || '', q: $('#f-q').value, store: mselVals('f-store').join(','), category: mselVals('f-cat').join(','), hours: $('#f-hours').value, status: $('#f-status').value, sort: $('#f-sort').value, badge: $('#f-badge').value };
+  feedQuery = { origin: feedQuery.origin || '', q: $('#f-q').value, store: mselVals('f-store').join(','), category: mselVals('f-cat').join(','), hours: $('#f-hours').value, status: $('#f-status').value, sort: $('#f-sort').value, badge: $('#f-badge').value, minDiscount: $('#f-disc').value, minPrice: $('#f-pmin').value, maxPrice: $('#f-pmax').value };
   try { localStorage.setItem('feedQuery', JSON.stringify(feedQuery)); } catch {}
   if (quiet) return loadFeedGrid();
   feedSel.clear(); render();
@@ -430,8 +432,10 @@ async function pFeed() {
   const o = feedQuery.origin || '';
   const tab = (key, label) => `<button class="${o === key ? 'on' : ''}" onclick="feedQuery.origin='${key}';feedSel.clear();render()">${label}</button>`;
   const garimpo = String(o).startsWith('garimpo');
-  return `<div class="tabs">${tab('', 'Geral · grupos')}${tab('garimpo:mercadolivre', '⛏ Mercado Livre')}${tab('garimpo:amazon', '⛏ Amazon')}${tab('garimpo:magalu', '⛏ Magalu')}${tab('garimpo:shopee', '⛏ Shopee')}${tab('garimpo:kabum', '⛏ KaBuM')}${tab('ml_hub', 'ML · Produtos selecionados')}</div>
-   ${garimpo ? `<div class="card" style="padding:12px 16px"><b>Garimpo</b> <span class="muted">— ofertas que você garimpou com a extensão: abra uma página de ofertas, busca ou lista da loja, clique no ícone da extensão e em <b>⛏ Garimpar esta página</b>. Elas chegam aqui com foto, preço e parcelas; o link vira o seu na hora de publicar.</span></div>` : ''}
+  const dia = o === 'garimpo_dia';
+  return `<div class="tabs">${tab('', 'Geral · grupos')}${tab('garimpo_dia', '⛏ Garimpo do Dia')}${tab('garimpo:mercadolivre', '⛏ Mercado Livre')}${tab('garimpo:amazon', '⛏ Amazon')}${tab('garimpo:magalu', '⛏ Magalu')}${tab('garimpo:shopee', '⛏ Shopee')}${tab('garimpo:kabum', '⛏ KaBuM')}${tab('ml_hub', 'ML · Produtos selecionados')}</div>
+   ${dia ? `<div class="card" style="padding:12px 16px"><b>Garimpo do Dia</b> <span class="muted">— tudo o que você garimpou hoje, de todas as lojas. Use a busca, a loja, o desconto e a faixa de preço para achar o que publicar.</span></div>` : ''}
+   ${garimpo && !dia ? `<div class="card" style="padding:12px 16px"><b>Garimpo</b> <span class="muted">— ofertas que você garimpou com a extensão: abra uma página de ofertas, busca ou lista da loja, clique no ícone da extensão e em <b>⛏ Garimpar esta página</b>. Elas chegam aqui com foto, preço e parcelas; o link vira o seu na hora de publicar.</span></div>` : ''}
    ${mlTab ? `<div class="card" style="padding:12px 16px"><b>Produtos selecionados para você</b> <span class="muted">(a mesma lista do seu painel de afiliados do ML, com foto e preço). O robô busca sozinho a cada ${S.cfg.mlHub?.intervalMin || 30} min usando o cookie do ML.</span>
      <label class="inline" style="margin-left:10px"><input type="checkbox" ${S.cfg.mlHub?.enabled !== false ? 'checked' : ''} onchange="S.cfg.mlHub={...(S.cfg.mlHub||{}),enabled:this.checked};saveCfg('Salvo ✔')"> ligado</label>
      <button class="btn sm" onclick="mlHubSync(this)">Buscar agora</button></div>` : ''}
