@@ -108,7 +108,16 @@ export async function checkAmazonPhotos(limit = 15) {
       ORDER BY created_at DESC LIMIT ?`).all(Date.now() - 72 * 3600000, limit);
   let n = 0;
   for (const r of rows) {
-    const asin = amazonAsin(r.product_url);
+    let asin = amazonAsin(r.product_url);
+    // Link curto (link.amazon, amzn.to): abre para achar o código do produto e guarda o endereço completo
+    if (!asin) {
+      try {
+        const { expandUrl } = await import('./links.js');
+        const full = await expandUrl(r.product_url);
+        asin = amazonAsin(full);
+        if (asin) db.prepare('UPDATE offers SET product_url = ? WHERE id = ?').run(`https://www.amazon.com.br/dp/${asin}`, r.id);
+      } catch { /* segue */ }
+    }
     if (!asin) { db.prepare('UPDATE offers SET photo_ok = 1 WHERE id = ?').run(r.id); continue; }
     const img = await amazonPhoto(asin);
     if (img) { db.prepare('UPDATE offers SET image_url = ?, photo_ok = 1 WHERE id = ?').run(img, r.id); n++; }
