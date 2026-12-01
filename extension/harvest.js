@@ -11,7 +11,7 @@
 // Patrocinados do ML (link click1) ficam de fora: o link passa pelo contador de anúncios.
 export async function harvestPage(opts = {}) {
   const MAX = 150;
-  const maxMs = opts.maxMs || 15000;
+  const maxMs = opts.maxMs || 25000;
   const host = location.hostname.toLowerCase();
   const store = /mercadoli[bv]re\.com/.test(host) ? 'mercadolivre' : /amazon\.com\.br$/.test(host) ? 'amazon'
     : /(magazineluiza|magazinevoce)\.com\.br$/.test(host) ? 'magalu' : /shopee\.com\.br$/.test(host) ? 'shopee' : /kabum\.com\.br$/.test(host) ? 'kabum' : null;
@@ -225,7 +225,7 @@ export async function harvestPage(opts = {}) {
   while (found.size < MAX && Date.now() - t0 < maxMs) {
     y += Math.round(window.innerHeight * 0.85);
     window.scrollTo(0, y);
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 350));
     const before = found.size;
     read();
     if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4) {
