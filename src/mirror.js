@@ -12,6 +12,7 @@ import { detectCampaign, splitMultiOffer } from './parse.js';
 import { fetchProductInfo } from './search.js';
 import { publicLink } from './publish.js';
 
+const LOCKED_HOST = /desconto\.games|descpromo\.com|godg\.me\/r/i;
 const FAIL = '\u0000falhou\u0000';
 
 export const DEFAULT_MIRROR = {
@@ -95,8 +96,9 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
       // Se uma loja ligada falhar, não posta: senão sairia o link de outra pessoa
       const store = detectStore(u.url) || (isShortener(u.url) ? 'encurtador' : null);
       if (store && !m.dropFailed) return { ok: false, reason: `falha ao converter ${u.url}: ${e.message}` };
-      // Link que não deu para abrir: some da mensagem (pode ser link de afiliado de outro grupo)
-      replacement = FAIL;
+      // Link travado (página de verificação, como o desconto.games): marca para tratar a versão inteira.
+      // Outro link que não abriu: some da mensagem (pode ser link de afiliado de outro grupo)
+      replacement = LOCKED_HOST.test(u.url) ? FAIL : (m.sites === 'replace' && cfg.profile.site ? cfg.profile.site : '');
     }
     out = out.slice(0, u.index) + replacement + out.slice(u.index + u.raw.length);
   }
@@ -104,6 +106,9 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   // Post com várias versões/produtos (PS4 👉 link / R$ ...): a versão cujo link não abriu sai inteira
   // (rótulo, link e preço), em vez de ficar "PS4 👉" sem link
   if (out.includes(FAIL)) {
+    // Post com várias versões e algum link travado: não sai pela metade. Fica no Feed para você
+    // clicar em "Resolver todos" e publicar junto (com a colagem das fotos).
+    if (splitMultiOffer(text) && !m.dropFailed) return { ok: false, reason: 'tem link travado numa das versões: resolva no Feed (🔓 Resolver todos) e publique junto' };
     if (splitMultiOffer(text)) {
       out = out.split(/\n[ \t]*\n/).filter((b) => !(b.includes(FAIL) && !/https?:\/\//.test(b.replaceAll(FAIL, '')))).join('\n\n');
     }

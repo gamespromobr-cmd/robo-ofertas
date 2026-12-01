@@ -341,7 +341,7 @@ test('site: cota do dia dividida entre 12h e 19h', async () => {
   assert.equal(allowedNow(15, cfg, 12), 8);
 });
 
-test('espelho: versão com link que não abre sai inteira (rótulo, link e preço)', async () => {
+test('espelho: post com versão travada não sai pela metade (fica no Feed); com dropFailed a versão sai inteira', async () => {
   const { buildOffer } = await import('../src/mirror.js');
   const orig = globalThis.fetch;
   globalThis.fetch = async (u) => {
@@ -352,7 +352,11 @@ test('espelho: versão com link que não abre sai inteira (rótulo, link e preç
   };
   try {
     const t = '*Franquia Ghost Of Tsushima - PlayStation (Amazon)*\n\nPS4 👉 https://amzn.to/x1\nR$ 59,90 em até 2x\n\nVersão do Diretor\nPS4 👉 https://desconto.games/6sXyu8F\nR$ 97,90 em até 4x\n\nPS5  👉 https://desconto.games/ys92ADb\nR$ 157,17 em até 6x';
-    const r = await buildOffer(t, { stores: ['amazon'], sites: 'remove' }, { ...getConfig(), credentials: { ...getConfig().credentials, amazon: { tag: 'gp-20' } } });
+    const c2 = { ...getConfig(), credentials: { ...getConfig().credentials, amazon: { tag: 'gp-20' } } };
+    const r0 = await buildOffer(t, { stores: ['amazon'], sites: 'remove' }, c2);
+    assert.equal(r0.ok, false);
+    assert.match(r0.reason, /Resolver todos/);
+    const r = await buildOffer(t, { stores: ['amazon'], sites: 'remove', dropFailed: true }, c2);
     assert.equal(r.ok, true);
     assert.match(r.text, /PS4 👉 https?:\/\/\S+\nR\$ 59,90/);
     assert.doesNotMatch(r.text, /97,90|157,17|Versão do Diretor|desconto\.games/);

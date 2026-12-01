@@ -235,7 +235,7 @@ function offerCard(o, { selectable = true, isNew = false } = {}) {
       : (o.storeCoupons || []).length ? `<div class="note">💡 Cupom da loja que pode valer: ${o.storeCoupons.map((c) => `<a href="#" onclick="useCoupon(${o.id},'${esc(c.code)}');return false" title="${esc([c.discount, c.min_value ? 'mín. ' + c.min_value : ''].filter(Boolean).join(' · '))}"><b>${esc(c.code)}</b></a>`).join(' · ')} <span class="muted">(clique para usar)</span></div>`
       : `<div><a href="#" class="muted" onclick="editCoupon(${o.id},'');return false">+ cupom</a></div>`}
     <div class="hist">${sparkline(o.history)}</div>
-    ${o.bundle_key ? `<div class="note">📋 veio de uma lista · <a href="#" onclick="selBundle('${o.bundle_key}');return false">selecionar a lista toda</a></div>` : ''}
+    ${o.bundle_key ? bundleNote(o) : ''}
     <div class="note">${esc(o.source_name || '')}${o.resolve_note ? ' · ' + esc(o.resolve_note) : ''}</div>
    </div>
    <div class="acts">
@@ -322,6 +322,34 @@ async function resolveNow(id, btn) {
     toast('Não deu: ' + (r?.error || 'a extensão não respondeu'), true);
   });
   btn.disabled = false; btn.textContent = '🔓 Resolver';
+}
+// Post com várias versões/produtos: resolver todos os travados de uma vez e publicar junto (uma mensagem, colagem das fotos)
+function bundleRows(key) { return (S.feedRows || []).filter((o) => o.bundle_key === key); }
+function bundleNote(o) {
+  const all = bundleRows(o.bundle_key);
+  const locked = all.filter((x) => !x.product_url && lockedOf(x).length).length;
+  const ready = all.filter((x) => x.status === 'ok').length;
+  return `<div class="note">📋 veio junto com mais ${all.length - 1} item(ns) ·
+    ${locked ? `<a href="#" onclick="resolveBundle('${o.bundle_key}', this);return false">🔓 Resolver todos (${locked} travado${locked > 1 ? 's' : ''})</a>` : `<a href="#" onclick="publishBundle('${o.bundle_key}');return false">📋 Publicar juntos (${ready})</a>`}</div>`;
+}
+async function resolveBundle(key, a) {
+  if (!(await extCall('ping', null, 600))) return toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 3.4)', true);
+  const rows = bundleRows(key).filter((x) => !x.product_url && lockedOf(x).length);
+  let ok = 0;
+  for (const [i, o] of rows.entries()) {
+    a.textContent = `Resolvendo ${i + 1}/${rows.length}…`;
+    const r = await extCall('resolve', { id: o.id, url: lockedOf(o)[0] });
+    if (r?.ok) ok++;
+  }
+  toast(`${ok} de ${rows.length} resolvidos ✔ Nada foi enviado: confira e clique em "Publicar juntos".`);
+  await loadFeedGrid();
+}
+async function publishBundle(key) {
+  const ids = bundleRows(key).filter((x) => x.status === 'ok').map((x) => x.id);
+  if (!ids.length) return toast('Nenhum item com link pronto ainda', true);
+  await openPublish(ids);
+  const chip = document.querySelector('[data-chips="pub-mode"] [data-v="lista"]');
+  if (chip) { toggleChip(chip, false); pubMode(ids); }
 }
 function selBundle(key) { (S.feedRows || []).filter((o) => o.bundle_key === key && o.status === 'ok').forEach((o) => { feedSel.add(o.id); const c = document.querySelector(`#of-${o.id} .ck`); if (c) c.checked = true; $(`#of-${o.id}`)?.classList.add('sel'); }); renderBulk(); toast('Itens da lista com link selecionados. Use "Publicar selecionadas" → Juntar numa lista.'); }
 function toggleSel(id, on) { on ? feedSel.add(id) : feedSel.delete(id); $(`#of-${id}`)?.classList.toggle('sel', on); renderBulk(); }
