@@ -516,7 +516,10 @@ export function listFeed(q = {}) {
   if (q.q) { where.push('title LIKE ?'); args.push(`%${q.q}%`); }
   if (q.source) { where.push('source_jid = ?'); args.push(q.source); }
   if (q.published === '1') where.push('published_count > 0');
-  if (q.origin) { where.push('source = ?'); args.push(q.origin); }
+  // Abas do Feed: Geral = ofertas dos grupos (e capturadas uma a uma); Garimpo = ofertas garimpadas pela extensão, por loja
+  if (q.origin === 'geral' || q.origin === '' || q.origin == null) { where.push("source NOT IN ('garimpo', 'ml_hub')"); }
+  else if (String(q.origin).startsWith('garimpo')) { where.push("source = 'garimpo'"); const st = String(q.origin).split(':')[1]; if (st) { where.push('store = ?'); args.push(st); } }
+  else if (q.origin !== 'todas') { where.push('source = ?'); args.push(q.origin); }
   const order = q.published === '1' ? 'last_published_at DESC' : q.sort === 'desconto' ? 'discount DESC NULLS LAST, created_at DESC'
     : q.sort === 'menor_preco' ? 'price ASC NULLS LAST' : 'created_at DESC';
   const limit = Math.min(Number(q.limit || 40), 200);

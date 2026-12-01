@@ -6,6 +6,7 @@
 //    "Resolver todos agora"). Se quiser, dá para ligar de novo no popup.
 // 3) SESSÃO (opcional): mantém o cookie do Mercado Livre e da Amazon atualizado no seu robô.
 import { BASE, TOKEN } from './config.js';
+import { harvestPage } from './harvest.js';
 import { readOfferFromPage } from './capture.js';
 
 const STORE_HOST = /(^|\.)(amazon\.com\.br|mercadolivre\.com\.br|mercadolibre\.com|shopee\.com\.br|aliexpress\.com|aliexpress\.us|magazineluiza\.com\.br|kabum\.com\.br|nuuvem\.com|terabyteshop\.com\.br|pichau\.com\.br|casasbahia\.com\.br|americanas\.com\.br)$/i;
@@ -94,6 +95,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.type === 'run') { await tick(true); reply({ ok: true }); }
     else if (msg.type === 'sync') { reply(await syncSessions().catch((e) => ({ error: e.message }))); }
     else if (msg.type === 'quick-resolve') reply(await quickResolve(msg.item).catch((e) => ({ error: e.message })));
+    else if (msg.type === 'harvest') {
+      const [r] = await chrome.scripting.executeScript({ target: { tabId: msg.tabId }, func: harvestPage });
+      reply(r?.result || { error: 'não consegui ler esta página' });
+    } else if (msg.type === 'harvest-send') reply(await api('harvest', { page: msg.page, items: msg.items }).catch((e) => ({ error: e.message })));
+    else if (msg.type === 'status') reply({ base: BASE, settings: await settings(), pending: (await chrome.storage.local.get('pendingCount')).pendingCount || 0 });
     else if (msg.type === 'capture-tab') reply(await captureTab(msg.tabId).catch((e) => ({ error: e.message })));
     else if (msg.type === 'capture-url') reply(await captureUrl(msg.url).catch((e) => ({ error: e.message })));
     else if (msg.type === 'send') reply(await api('capture', msg.offer).catch((e) => ({ error: e.message })));

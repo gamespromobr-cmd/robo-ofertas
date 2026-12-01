@@ -193,6 +193,39 @@ export function createServer({ wa }) {
     res.json({ ok: true });
   });
   // Oferta capturada pela extensão (página aberta ou link colado) → Feed, com o seu link de afiliado
+  // Garimpo: todas as ofertas da página aberta (lista/busca/vitrine da loja) de uma vez → Feed, na aba da loja
+  r.post('/ext/harvest', (req, res) => {
+    const list = Array.isArray(req.body.items) ? req.body.items.slice(0, 150) : [];
+    const page = String(req.body.page || '').slice(0, 300);
+    const cfg = getConfig();
+    const configured = new Set(configuredStores(cfg.credentials));
+    let added = 0, updated = 0, skipped = 0;
+    const host = (() => { try { return new URL(page).hostname.replace(/^www\./, ''); } catch { return ''; } })();
+    for (const it of list) {
+      const url = String(it.url || '').trim();
+      const store = detectStore(url);
+      const title = String(it.title || '').replace(/\s+/g, ' ').trim().slice(0, 250);
+      const price = Number(it.price) || null;
+      if (!store || !/^https:\/\//.test(url) || title.length < 4 || !price) { skipped++; continue; }
+      const clean = store === 'amazon' ? url : url.split('#')[0];
+      const img = String(it.image || '');
+      const image = /^https:\/\/[^\s"'<>]+$/.test(img) ? bigImage(img).slice(0, 600) : null;
+      const prev = db.prepare("SELECT id, price FROM offers WHERE source = 'garimpo' AND product_url = ? AND created_at > ?").get(clean, Date.now() - 12 * 3600000);
+      if (prev) {
+        if (Math.abs((prev.price || 0) - price) >= 0.01) { db.prepare('UPDATE offers SET price = ?, old_price = COALESCE(?, old_price), updated_at = ? WHERE id = ?').run(price, Number(it.oldPrice) || null, Date.now(), prev.id); updated++; } else skipped++;
+        continue;
+      }
+      addOffer({
+        source: 'garimpo', sourceName: `Garimpo · ${host || store}`, store, title, price, oldPrice: Number(it.oldPrice) || null,
+        image, productUrl: clean, installments: parseInstallments(String(it.installments || '').slice(0, 120)), pix: !!it.pix,
+        freeShipping: !!it.freeShipping, status: configured.has(store) ? 'ok' : 'sem_afiliacao',
+      });
+      if (image) db.prepare("UPDATE offers SET photo_ok = 1 WHERE source = 'garimpo' AND product_url = ?").run(clean);
+      added++;
+    }
+    logEvent('garimpo', `garimpo de ${host}: ${added} novas, ${updated} com preço novo`, { page });
+    res.json({ ok: true, added, updated, skipped });
+  });
   r.post('/ext/capture', async (req, res) => {
     try {
       const b = req.body || {};
@@ -423,6 +456,7 @@ export function createServer({ wa }) {
       'robo-ofertas-extensao/popup.js': fs.readFileSync(path.join(dir, 'popup.js')),
       'robo-ofertas-extensao/capture.js': fs.readFileSync(path.join(dir, 'capture.js')),
       'robo-ofertas-extensao/bridge.js': fs.readFileSync(path.join(dir, 'bridge.js')),
+      'robo-ofertas-extensao/harvest.js': fs.readFileSync(path.join(dir, 'harvest.js')),
       'robo-ofertas-extensao/config.js': `// Endereço do seu robô e a chave da extensão (trate como senha)\nexport const BASE = ${JSON.stringify(origin + BASE)};\nexport const TOKEN = ${JSON.stringify(token)};\n`,
     };
     res.set('content-disposition', 'attachment; filename="robo-ofertas-extensao.zip"').type('application/zip').send(makeZip(files));
