@@ -88,7 +88,7 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
         return { ok: false, reason: `link de loja desligada (${r.store}) — não vou repassar link de outro afiliado` };
       } else {
         // Link que não é de loja: site de quem postou, grupo, Instagram...
-        if (/chat\.whatsapp\.com|wa\.me|whatsapp\.com\/channel|t\.me\//i.test(u.url)) replacement = '';
+        if (/chat\.whatsapp\.com|wa\.me|whatsapp\.com\/channel|t\.me\/|linktr\.ee|beacons\.ai|bio\.link|instagram\.com|tiktok\.com/i.test(u.url)) replacement = '';
         else if (m.sites === 'remove') replacement = '';
         else if (m.sites === 'replace' && cfg.profile.site) replacement = cfg.profile.site;
         else replacement = u.raw;

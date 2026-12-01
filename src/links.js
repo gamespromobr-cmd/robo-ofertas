@@ -18,12 +18,12 @@ export const STORES = {
 const SHORTENERS = [
   'meli.la', 'amzn.to', 'link.amazon', 'a.co', 'amzn.eu', 's.shopee.com.br', 'shope.ee', 'shp.ee', 's.click.aliexpress.com',
   'a.aliexpress.com', 'tidd.ly', 'awin1.com', 'www.awin1.com', 'bit.ly', 'tinyurl.com', 'cutt.ly', 'is.gd',
-  'divulgador.magalu.com', 'maga.lu', 'onelink.me', 'linktr.ee', 'click.linksynergy.com',
+  'divulgador.magalu.com', 'maga.lu', 'onelink.me', 'click.linksynergy.com',
   'amzlink.to', 'amzn.divulgador.link', 'rebrand.ly', 'shorturl.at', 'encurtador.com.br', 'l.ead.me', 'tiny.cc', 's.id',
 ];
 
 // Links que nunca levam a uma loja: não precisa abrir
-const NOT_STORE = /(^|\.)(whatsapp\.com|wa\.me|t\.me|telegram\.me|instagram\.com|facebook\.com|fb\.com|youtube\.com|youtu\.be|tiktok\.com|twitter\.com|x\.com|threads\.net|google\.com)$/i;
+const NOT_STORE = /(^|\.)(whatsapp\.com|wa\.me|t\.me|telegram\.me|instagram\.com|facebook\.com|fb\.com|linktr\.ee|beacons\.ai|bio\.link|youtube\.com|youtu\.be|tiktok\.com|twitter\.com|x\.com|threads\.net|google\.com)$/i;
 
 function host(url) {
   try {
