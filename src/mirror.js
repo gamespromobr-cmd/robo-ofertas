@@ -6,8 +6,9 @@ import {
   extractUrls, hasBlockedWord, passesPriceFilter, handleMentions, applyReplacements, tidy, parsePrice,
 } from './text.js';
 import { convertLink, awinDomains, detectStore, isShortener, amazonAsin } from './links.js';
-import { amazonImage } from './feed.js';
-import { renderArt, renderCollage } from './art.js';
+import { amazonImage, rememberedFinal } from './feed.js';
+import { renderArt, renderCollage, renderCampaign } from './art.js';
+import { detectCampaign } from './parse.js';
 import { fetchProductInfo } from './search.js';
 import { publicLink } from './publish.js';
 
@@ -66,7 +67,7 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   for (const u of [...urls].reverse()) {
     let replacement = null;
     try {
-      const r = await convertLink(u.url, cfg.credentials, { enabledStores: m.stores, awinMap });
+      const r = await convertLink(rememberedFinal(u.url) || u.url, cfg.credentials, { enabledStores: m.stores, awinMap });
       if (r.store && !r.skipped && r.url) {
         // Link já curto da loja (meli.la, link.amazon...) vai como está; link longo sai curto pelo seu domínio
         let finalLink = isShortener(r.url) ? r.url : publicLink(r.url, { store: r.store, id: null, title: null });
@@ -91,7 +92,7 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
     } catch (e) {
       // Se uma loja ligada falhar, não posta: senão sairia o link de outra pessoa
       const store = detectStore(u.url) || (isShortener(u.url) ? 'encurtador' : null);
-      if (store) return { ok: false, reason: `falha ao converter ${u.url}: ${e.message}` };
+      if (store && !m.dropFailed) return { ok: false, reason: `falha ao converter ${u.url}: ${e.message}` };
       // Link que não deu para abrir: some da mensagem (pode ser link de afiliado de outro grupo)
       replacement = '';
     }
@@ -196,7 +197,7 @@ export class Mirrorer {
     const preview = text?.slice(0, 160);
     let built;
     try {
-      built = await buildOffer(text, m, cfg);
+      built = await buildOffer(text, detectCampaign(text) ? { ...m, dropFailed: true } : m, cfg);
     } catch (e) {
       built = { ok: false, reason: `erro: ${e.message}` };
     }
@@ -216,6 +217,11 @@ export class Mirrorer {
       } catch (e) {
         console.error('[mirror] falha ao baixar mídia:', e.message);
       }
+    }
+    // Campanha / notícia: arte própria (título, loja, cupons) no lugar da arte do outro grupo
+    const camp = !media && m.media !== 'text' ? detectCampaign(text) : null;
+    if (camp) {
+      try { media = { type: 'image', buffer: await renderCampaign({ ...camp, store: camp.store || built.links?.[0]?.store }) }; } catch { /* segue sem */ }
     }
     // Sem a foto do grupo: foto da loja (Amazon pelo código do produto, ML pela sua sessão), no seu template
     if (!media && m.media !== 'text' && m.storePhoto !== false && built.links?.length) {

@@ -53,6 +53,10 @@ if (!getConfig().migrations?.siteDaily) {
   const c = getConfig();
   saveConfig({ ...c, wordpress: { ...c.wordpress, auto: false }, migrations: { ...(c.migrations || {}), siteDaily: true } });
 }
+if (!getConfig().migrations?.campaigns) {
+  import('./feed.js').then((m) => m.reclassifyCampaigns()).then((n) => console.log(`[migração] ${n} posts viraram campanha`)).catch(() => {});
+  saveConfig({ ...getConfig(), migrations: { ...(getConfig().migrations || {}), campaigns: true } });
+}
 if (!getConfig().migrations?.groupPhotosReset) {
   console.log('[feed] fotos de grupo apagadas:', resetGroupPhotos());
   saveConfig({ ...getConfig(), migrations: { ...(getConfig().migrations || {}), groupPhotosReset: true } });

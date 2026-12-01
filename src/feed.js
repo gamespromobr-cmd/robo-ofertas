@@ -4,6 +4,7 @@ import path from 'node:path';
 import { db, IMAGES_DIR, logEvent } from './db.js';
 import { getConfig } from './store.js';
 import crypto from 'node:crypto';
+import { detectCampaign } from './parse.js';
 import { parseOfferText, parseCouponOnly, categorize, titleKey, CATEGORY_NAMES, splitMultiOffer, listItemTitle, titleSimilarity } from './parse.js';
 import {
   detectStore, expandUrl, isShortener, amazonAsin, mlItemId, shopeeIds, aliexpressId, awinDomains,
@@ -148,6 +149,11 @@ export async function resolveOffer(offerId) {
 }
 
 // ---------------- Memória de links resolvidos ----------------
+// Link travado que já foi resolvido antes (pela extensão, colado à mão...): devolve o endereço da loja
+export function rememberedFinal(u) {
+  try { return db.prepare('SELECT final_url FROM resolved_links WHERE url = ?').get(normUrl(u))?.final_url || null; } catch { return null; }
+}
+
 export function normUrl(u) {
   try {
     const x = new URL(u);
@@ -314,6 +320,10 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
       ON CONFLICT(store, code) DO UPDATE SET created_at=excluded.created_at, active=1`).run(Date.now(), coupon.store, coupon.code, coupon.description, sourceName,
       coupon.discount, coupon.maxDiscount, coupon.minValue);
   }
+  // Campanha / notícia (páginas de ofertas, categorias, cupons): vira UM card no Feed com arte própria
+  const camp = detectCampaign(text);
+  if (camp) return insertCampaign({ source, sourceName, text, camp });
+
   // Post com vários produtos (lista): cada item vira uma oferta no Feed
   const multi = splitMultiOffer(text);
   if (multi) {
@@ -365,6 +375,47 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
     }
   }
   return id.id;
+}
+
+// Uma vez: posts de campanha das últimas 48 h que entraram como oferta comum viram card de campanha
+export async function reclassifyCampaigns() {
+  const rows = db.prepare("SELECT id, raw_text FROM offers WHERE created_at > ? AND kind IS NULL AND source = 'grupo' AND bundle_key IS NULL").all(Date.now() - 48 * 3600000);
+  let n = 0;
+  for (const r of rows) {
+    const camp = detectCampaign(r.raw_text);
+    if (!camp) continue;
+    db.prepare("UPDATE offers SET kind = 'campanha', title = ?, coupon = ?, original_url = ?, product_url = NULL, affiliate_url = NULL, category = 'Campanhas' WHERE id = ?")
+      .run(camp.title, camp.coupons.join(' ou ') || null, JSON.stringify(camp.links), r.id);
+    try {
+      const { renderCampaign } = await import('./art.js');
+      const file = `camp-${r.id}.png`;
+      fs.writeFileSync(path.join(IMAGES_DIR, file), await renderCampaign(camp));
+      db.prepare('UPDATE offers SET image_path = ?, image_url = NULL, photo_ok = 1 WHERE id = ?').run(file, r.id);
+    } catch { /* sem arte */ }
+    n++;
+  }
+  return n;
+}
+
+async function insertCampaign({ source, sourceName, text, camp }) {
+  const dedupe = `camp|${titleKey(camp.store, camp.title)}`;
+  const dup = db.prepare('SELECT id FROM offers WHERE dedupe_key = ? AND created_at > ?').get(dedupe, Date.now() - 6 * 3600000);
+  if (dup) return dup.id;
+  const now = Date.now();
+  const configured = new Set(configuredStores(getConfig().credentials));
+  const info = db.prepare(`INSERT INTO offers (created_at, updated_at, source, source_jid, source_name, raw_text, title, store, category, is_games,
+      coupon, original_url, status, dedupe_key, kind, resolve_note) VALUES (?, ?, 'grupo', ?, ?, ?, ?, ?, 'Campanhas', 0, ?, ?, ?, ?, 'campanha', ?)`)
+    .run(now, now, source, sourceName, text, camp.title, camp.store, camp.coupons.join(' ou ') || null, JSON.stringify(camp.links),
+      camp.store && !configured.has(camp.store) ? 'sem_afiliacao' : 'ok', dedupe, 'campanha/notícia: os links são convertidos na hora de publicar');
+  const id = Number(info.lastInsertRowid);
+  try {
+    const { renderCampaign } = await import('./art.js');
+    const buf = await renderCampaign(camp);
+    const file = `camp-${id}.png`;
+    fs.writeFileSync(path.join(IMAGES_DIR, file), buf);
+    db.prepare('UPDATE offers SET image_path = ?, photo_ok = 1 WHERE id = ?').run(file, id);
+  } catch (e) { logEvent('feed', 'falha na arte da campanha', { id, error: e.message }); }
+  return id;
 }
 
 // Grava a oferta lida de um grupo (com proteção contra repetida nas últimas 6h) e manda resolver o link
@@ -436,7 +487,8 @@ export function listFeed(q = {}) {
   const cps = db.prepare(`SELECT store, code, discount, min_value, max_discount FROM coupons WHERE active = 1 AND created_at > ?
       AND (valid_until IS NULL OR valid_until > ?) ORDER BY created_at DESC LIMIT 200`).all(Date.now() - 48 * 3600000, Date.now());
   const sugg = (r) => (r.coupon ? [] : cps.filter((c) => c.store && c.store === r.store && (!c.min_value || !r.price || r.price >= Number(String(c.min_value).replace(/[^\d,]/g, '').replace(',', '.')) || 0)).slice(0, 3));
-  return { total, rows: rows.map((r) => ({ ...r, history: priceHistory(r.product_key, 60).slice(-20), storeCoupons: sugg(r) })) };
+  const knownOf = (r) => (r.kind === 'campanha' ? JSON.parse(r.original_url || '[]').filter((u) => rememberedFinal(u)) : undefined);
+  return { total, rows: rows.map((r) => ({ ...r, history: priceHistory(r.product_key, 60).slice(-20), storeCoupons: sugg(r), known: knownOf(r) })) };
 }
 
 // Reclassifica ofertas com categorias que não existem mais (ex.: depois de trocar a lista)

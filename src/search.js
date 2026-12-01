@@ -14,6 +14,11 @@ const num = (s) => {
 
 // ---------------- Mercado Livre ----------------
 export async function searchMercadoLivre(query, limit = 8) {
+  // 0) API oficial com o seu aplicativo (Programas de Afiliado → Fotos do ML pela API)
+  try {
+    const { mlApiReady, mlApiSearch } = await import('./mlapi.js');
+    if (mlApiReady()) { const r = await mlApiSearch(query, limit); if (r.length) return r; }
+  } catch { /* segue */ }
   // 1) API pública
   try {
     const r = await fetch(`https://api.mercadolibre.com/sites/MLB/search?q=${encodeURIComponent(query)}&limit=${limit}`, {

@@ -204,7 +204,7 @@ function feedFilters() {
     <select id="f-badge" onchange="applyFeed()">${opt([['', 'Qualquer selo'], ['imperdivel', 'Imperdível'], ['excelente', 'Excelente'], ['bom', 'Bom preço']], q.badge)}</select>
   </div></div>
   <div class="legend">${Object.entries(BADGE).map(([k, [t, d]]) => `<span><span class="bdg b-${k}">${t}</span> ${d}</span>`).join('')}
-   <span style="margin-left:auto" class="muted" id="f-count">Atualizando em ${FEED_EVERY}s</span><button class="btn ghost sm" onclick="loadFeedGrid()">Atualizar</button></div>`;
+   <span style="margin-left:auto" class="muted" id="f-count">Atualizando em ${FEED_EVERY}s</span><button class="btn sm" id="lockAll" title="Resolve pela extensão, um por um, os links travados (desconto.games e outros) das ofertas que estão na tela. Cada aba abre em segundo plano e fecha na hora." onclick="resolveAllLocked(this)">🔓 Resolver travados</button><button class="btn ghost sm" onclick="loadFeedGrid()">Atualizar</button></div>`;
 }
 async function mlHubSync(b) { b.disabled = true; await guard(async () => { const r = await api('mlhub/sync', {}); toast(`${r.added} oferta(s) nova(s) do ML`); loadFeedGrid(); }); b.disabled = false; }
 function applyFeed(quiet) {
@@ -226,7 +226,7 @@ function offerCard(o, { selectable = true, isNew = false } = {}) {
    <div class="body">
     <div class="meta"><span>${esc(store(o.store))}</span><span>${ago(o.created_at)}</span></div>
     <div class="t" title="${esc(o.title)}">${esc(o.title)}</div>
-    <div class="meta" style="text-transform:none"><span>${esc(o.category || '')}</span><span class="tag ${stCls}">${stLabel}</span></div>
+    <div class="meta" style="text-transform:none"><span>${o.kind === 'campanha' ? '📣 Campanha / notícia' : esc(o.category || '')}</span><span class="tag ${stCls}">${stLabel}</span></div>
     ${o.old_price && o.old_price > o.price ? `<div class="old">${brl(o.old_price)}</div>` : ''}
     <div class="price">${o.price ? brl(o.price) : '<span class="muted">sem preço</span>'}${o.pix ? ' <span class="muted" style="font-size:12px;font-weight:600">no PIX</span>' : ''}</div>
     ${o.old_price && o.old_price > o.price ? `<div class="eco">economia de ${brl(o.old_price - o.price)}</div>` : ''}
@@ -241,6 +241,7 @@ function offerCard(o, { selectable = true, isNew = false } = {}) {
    <div class="acts">
     ${o.product_url ? `<a class="btn ghost sm" href="${esc(o.product_url)}" target="_blank" rel="noopener">Abrir na loja</a>` : ''}
     ${o.status === 'ok' ? `<button class="btn sm" onclick="openPublish([${o.id}])">Publicar</button>`
+      : o.kind === 'campanha' && lockedOf(o).length ? `<button class="btn sm" title="Abre os links travados da campanha pela extensão (aba em segundo plano, fecha na hora)" onclick="resolveCampaign(${o.id},this)">🔓 Resolver ${lockedOf(o).length} link(s)</button>`
       : o.status === 'sem_link' || o.status === 'erro' ? `<button class="btn sm" title="Tenta de novo pelo servidor (memória de links, outras fontes, redirecionamentos); se não der, abre no seu navegador" onclick="resolveNow(${o.id},this)">🔓 Resolver</button>${JSON.parse(o.original_url || '[]').length ? `<button class="btn ghost sm" title="Abre o link do grupo no seu navegador" onclick="openOriginal(${o.id})">↗</button>` : ''}<a class="btn ghost sm" href="${esc(storeSearchUrl(o))}" target="_blank" rel="noopener" title="Procurar o produto na loja">🔎</a><button class="btn ghost sm" onclick="pasteLink(${o.id})">Colar</button>` : ''}
     <button class="btn ghost sm" title="Ignorar" onclick="ignoreOffer(${o.id})">✕</button>
    </div></div>`;
@@ -257,6 +258,50 @@ function extCall(type, item, timeout = 25000) {
     window.postMessage({ source: 'robo-painel', reqId, type, item }, '*');
   });
 }
+// Links travados (não são de loja nem de rede social) de uma oferta
+const NOT_LOCKED = /chat\.whatsapp|wa\.me|t\.me\/|instagram|godg\.me|tiktok|youtu|amazon\.com\.br|mercadolivre\.com\.br|shopee\.com\.br|aliexpress|magazineluiza|kabum/i;
+function lockedOf(o) {
+  // amzn.to, amzlink.to, meli.la, bit.ly... o servidor abre sozinho; travado é o resto (desconto.games e parecidos)
+  const SERVER_OK = /amzn\.to|amzlink\.to|a\.co\/|link\.amazon|meli\.la|s\.shopee|shope\.ee|bit\.ly|tinyurl|cutt\.ly|mercadoli[bv]re/i;
+  return JSON.parse(o.original_url || '[]').filter((u) => !NOT_LOCKED.test(u) && !SERVER_OK.test(u) && !(o.known || []).includes(u));
+}
+async function resolveCampaign(id, btn) {
+  const o = (S.feedRows || []).find((x) => x.id === id);
+  if (!(await extCall('ping', null, 600))) return toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 3.4)', true);
+  btn.disabled = true;
+  let ok = 0;
+  const list = lockedOf(o);
+  for (const [i, url] of list.entries()) {
+    btn.textContent = `Resolvendo ${i + 1}/${list.length}…`;
+    const r = await extCall('resolve', { id, url });
+    if (r?.ok) ok++;
+  }
+  toast(`${ok} de ${list.length} links da campanha resolvidos ✔ Na hora de publicar eles viram os seus links.`);
+  loadFeedGrid();
+}
+let lockStop = false;
+async function resolveAllLocked(btn) {
+  if (btn.dataset.running) { lockStop = true; btn.textContent = 'Parando…'; return; }
+  if (!(await extCall('ping', null, 600))) return toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 3.4) para resolver os links travados', true);
+  const rows = (S.feedRows || []).filter((o) => (o.kind === 'campanha' || !o.product_url) && lockedOf(o).length);
+  if (!rows.length) return toast('Nenhum link travado nas ofertas da tela');
+  btn.dataset.running = '1'; lockStop = false;
+  let ok = 0, total = 0;
+  for (const o of rows) {
+    if (lockStop) break;
+    for (const url of (o.kind === 'campanha' ? lockedOf(o) : lockedOf(o).slice(0, 1))) {
+      if (lockStop) break;
+      total++;
+      btn.textContent = `⏹ Parar (${total}/${rows.length})`;
+      const r = await extCall('resolve', { id: o.id, url });
+      if (r?.ok) ok++;
+    }
+  }
+  delete btn.dataset.running;
+  btn.textContent = '🔓 Resolver travados';
+  toast(`${ok} de ${total} links resolvidos ✔`);
+  loadFeedGrid();
+}
 async function resolveNow(id, btn) {
   btn.disabled = true; btn.textContent = 'Resolvendo…';
   await guard(async () => {
@@ -269,7 +314,7 @@ async function resolveNow(id, btn) {
     if (!url) return toast('Essa oferta veio sem link', true);
     const ping = await extCall('ping', null, 600);
     if (!ping) {
-      toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 3.3) para resolver sem abrir aba. Abrindo no navegador…', true);
+      toast('Instale ou atualize a extensão (Ferramentas → Baixar extensão 3.4) para resolver sem abrir aba. Abrindo no navegador…', true);
       return openOriginal(id);
     }
     const r = await extCall('resolve', { id, url });
@@ -961,7 +1006,7 @@ async function pFerramentas() {
      Ofertas travadas esperam por até <input type="number" min="1" max="72" value="${ext.hours}" style="width:64px;display:inline-block" onchange="S.cfg.extQueueHours=Number(this.value)||12;saveCfg('Salvo ✔')"> horas (depois disso a promoção provavelmente já acabou).</p>
     <p class="muted">Memória de links: ${ext.memory} link(s) travado(s) já resolvido(s); quando outro grupo repostar o mesmo link, a oferta fica pronta na hora, sem o seu PC.${ext.blocked.length ? ` Sites bloqueando o robô agora (o robô espera antes de tentar de novo): ${ext.blocked.map((b) => esc(b.host)).join(', ')}.` : ''}</p>
     <ol class="muted" style="padding-left:18px"><li>Baixe o arquivo abaixo e descompacte (vira a pasta <b>robo-ofertas-extensao</b>).</li><li>No Chrome, abra <b>chrome://extensions</b> e ligue o <b>Modo do desenvolvedor</b> (canto de cima, à direita).</li><li>Clique em <b>Carregar sem compactação</b> e escolha a pasta.</li><li>Pronto: o ícone mostra quantas ofertas estão na fila; clique nele para rodar na hora.</li></ol>
-    <div class="btns"><a class="btn" href="api/ext-download">Baixar extensão 3.3 (já configurada)</a></div>
+    <div class="btns"><a class="btn" href="api/ext-download">Baixar extensão 3.4 (já configurada)</a></div>
     <p class="muted">Já tinha uma versão anterior? Baixe de novo, substitua a pasta e clique em ↻ (recarregar) em chrome://extensions.</p>
     <p class="muted">O arquivo traz a chave da extensão para falar com o seu robô: não compartilhe.</p></div>
    <div class="card"><h2>Fotos do Mercado Livre pelo servidor ${!ext.mlSession ? '<span class="tag warn">sem sessão</span>' : ext.mlPhoto.lastOk && ext.mlPhoto.lastOk >= ext.mlPhoto.lastFail ? '<span class="tag ok">funcionando</span>' : ext.mlPhoto.lastFail ? '<span class="tag bad">parou</span>' : '<span class="tag info">aguardando</span>'}</h2>

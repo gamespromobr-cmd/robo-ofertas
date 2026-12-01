@@ -121,3 +121,21 @@ export async function mlApiPhoto(url, _again = false) {
     throw e;
   }
 }
+
+// Busca pelo nome com a API oficial (para ofertas com link travado: acha o produto, a foto e o link)
+export async function mlApiSearch(query, limit = 8) {
+  const token = await accessToken();
+  if (!token) return [];
+  const q = encodeURIComponent(query);
+  try {
+    const j = await get(`/sites/MLB/search?q=${q}&limit=${limit}`, token);
+    if (j.results?.length) {
+      return j.results.map((it) => ({ title: it.title, price: it.price, oldPrice: it.original_price || null, url: it.permalink, image: big(it.thumbnail), store: 'mercadolivre' }));
+    }
+  } catch { /* busca de anúncios fechada para o app: tenta o catálogo */ }
+  const j = await get(`/products/search?status=active&site_id=MLB&q=${q}&limit=${limit}`, token);
+  return (j.results || []).map((p) => ({
+    title: p.name, price: p.buy_box_winner?.price || null, url: `https://www.mercadolivre.com.br/p/${p.id}`,
+    image: big(p.pictures?.[0]?.url), store: 'mercadolivre',
+  }));
+}

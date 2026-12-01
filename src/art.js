@@ -475,3 +475,86 @@ export async function collageFile(offers, opts = {}) {
   fs.writeFileSync(path.join(IMAGES_DIR, name), await renderCollage(offers, opts));
   return name;
 }
+
+// Arte de CAMPANHA / notícia (ex.: "Últimas horas de Black dos Sonhos na Amazon"): seu cabeçalho + título grande,
+// a loja e os cupons. Tudo desenhado aqui: nada da arte de outro grupo.
+const STORE_COLORS = {
+  amazon: ['#232F3E', '#FF9900'], mercadolivre: ['#2D3277', '#FFE600'], shopee: ['#EE4D2D', '#FFFFFF'],
+  aliexpress: ['#E62E04', '#FFFFFF'], magalu: ['#0086FF', '#FFFFFF'], kabum: ['#0060B1', '#FF6500'],
+};
+const STORE_NAMES = { amazon: 'Amazon', mercadolivre: 'Mercado Livre', shopee: 'Shopee', aliexpress: 'AliExpress', magalu: 'Magalu', kabum: 'KaBuM!' };
+
+export async function renderCampaign({ title, store, coupons = [], highlights = [] }, { format = 'whatsapp' } = {}) {
+  const W = 1080;
+  const H = format === 'instagram' ? 1920 : 1080;
+  const c = createCanvas(W, H);
+  const ctx = c.getContext('2d');
+  const [bg, accent] = STORE_COLORS[store] || ['#0B1220', '#22D3EE'];
+  const grad = ctx.createLinearGradient(0, 0, W, H);
+  grad.addColorStop(0, bg);
+  grad.addColorStop(1, '#0B1220');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+  const header = await headerImage();
+  const hh = Math.min(H * 0.3, (header.height / header.width) * W);
+  ctx.drawImage(header, 0, 0, W, hh);
+
+  let y = hh + 70;
+  // Loja
+  if (STORE_NAMES[store]) {
+    ctx.font = '700 40px Poppins';
+    const label = STORE_NAMES[store].toUpperCase();
+    const lw = ctx.measureText(label).width + 60;
+    ctx.fillStyle = accent;
+    roundRect(ctx, (W - lw) / 2, y, lw, 70, 35);
+    ctx.fill();
+    ctx.fillStyle = bg === '#EE4D2D' || bg === '#E62E04' ? '#EE4D2D' : bg;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, W / 2, y + 50);
+    y += 120;
+  }
+  // Título
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#FFFFFF';
+  let size = 76;
+  let lines;
+  do {
+    ctx.font = `800 ${size}px Poppins`;
+    lines = wrap(ctx, String(title || 'Ofertas').replace(/[*_~]/g, '').trim(), W - 120, 4);
+    size -= 4;
+  } while (lines.length * (size + 14) > 360 && size > 44);
+  for (const l of lines) { ctx.fillText(l, W / 2, y + size); y += size + 16; }
+  y += 30;
+  // Destaques (ex.: "20% OFF em Acessórios")
+  ctx.font = '600 34px Poppins';
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  for (const h of highlights.slice(0, 3)) {
+    if (y > H - 230) break;
+    ctx.fillText('• ' + wrap(ctx, h, W - 160, 1)[0], W / 2, y + 34);
+    y += 52;
+  }
+  // Cupons
+  const cps = coupons.slice(0, 4);
+  if (cps.length) {
+    ctx.font = '600 30px Poppins';
+    ctx.fillStyle = accent;
+    ctx.fillText(cps.length > 1 ? 'CUPONS' : 'CUPOM', W / 2, H - 160);
+    ctx.font = '800 38px Poppins';
+    const ws = cps.map((t) => ctx.measureText(t).width + 50);
+    const total = ws.reduce((a, b) => a + b, 0) + (cps.length - 1) * 20;
+    let x = (W - Math.min(total, W - 60)) / 2;
+    cps.forEach((t, i) => {
+      ctx.setLineDash([10, 8]);
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3;
+      roundRect(ctx, x, H - 135, ws[i], 70, 14);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'left';
+      ctx.fillText(t, x + 25, H - 86);
+      x += ws[i] + 20;
+    });
+  }
+  return c.toBuffer('image/png');
+}

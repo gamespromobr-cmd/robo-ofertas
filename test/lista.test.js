@@ -311,3 +311,11 @@ test('PIX e parcelas: lê da mensagem e escreve na oferta publicada', async () =
   assert.match(txt, /💳 ou em até 12x de R\$ 333,38 sem juros/);
   assert.equal(parseOfferText('Mouse X\nR$ 99,90\nhttps://amzn.to/y').pix, false);
 });
+
+test('campanha/notícia: detecta, pega cupons e não confunde com lista de produtos', async () => {
+  const { detectCampaign } = await import('../src/parse.js');
+  const c = detectCampaign('🖤 _Últimas horas de Black dos Sonhos na Amazon_🖤\n\nConfira as melhores ofertas\n👉 https://amzlink.to/a\n\n20% OFF em Acessórios\n🏷 Cupom: ```TECH20```\n👉 https://desconto.games/9YE3qnZ\n\n15% OFF em Legos\n🏷 Cupom: ```LEGO15```\n👉 https://desconto.games/n7DSt2a');
+  assert.equal(c.store, 'amazon');
+  assert.deepEqual(c.coupons, ['TECH20', 'LEGO15']);
+  assert.equal(detectCampaign('Headset (Amazon)\nPreto 👉 https://amzn.to/a\nR$ 114,99\nBranco 👉 https://amzn.to/b\nR$ 124,99'), null);
+});

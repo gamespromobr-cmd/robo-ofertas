@@ -234,6 +234,7 @@ async function captureUrl(url) {
 async function quickResolve(item) {
   const tab = await chrome.tabs.create({ url: item.url, active: false });
   let finalUrl = null;
+  let extra = {};
   try {
     finalUrl = await new Promise((resolve) => {
       const timer = setTimeout(() => { chrome.tabs.onUpdated.removeListener(onUpd); resolve(null); }, 20000);
@@ -246,10 +247,23 @@ async function quickResolve(item) {
       };
       chrome.tabs.onUpdated.addListener(onUpd);
     });
+    // Amazon e Mercado Livre: o robô pega a foto sozinho (código do produto / API), então fecha na hora.
+    // Shopee e outras: espera a foto aparecer na página (até 6 s) e já manda junto.
+    if (finalUrl && !/amazon\.com\.br|mercadoli[bv]re/.test(new URL(finalUrl).hostname)) {
+      const until = Date.now() + 6000;
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 800));
+        try {
+          const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readOfferFromPage });
+          const d = res?.result;
+          if (d?.image && /^https:/.test(d.image)) { extra = { image: d.image, installments: d.installments || '', pix: !!d.pix }; break; }
+        } catch { /* página ainda carregando */ }
+      }
+    }
   } finally {
-    chrome.tabs.remove(tab.id).catch(() => {}); // fecha na hora (a foto o robô pega sozinho)
+    chrome.tabs.remove(tab.id).catch(() => {});
   }
   if (!finalUrl) return { error: 'o link não chegou numa loja em 20 s' };
-  const r = await api('resolved', { id: item.id, url: finalUrl, image: '' });
+  const r = await api('resolved', { id: item.id, orig: item.url, url: finalUrl, image: extra.image || '', installments: extra.installments, pix: extra.pix });
   return r.ok ? { ok: true, status: r.status } : { error: r.error || 'o robô não aceitou o link' };
 }

@@ -139,6 +139,7 @@ export function renderCoupon(coupon, templateId) {
 export async function publishOffer(offerId, { targets = [], templateId, at, origin = 'manual', site = false, textOverride, art } = {}) {
   const offer = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
   if (!offer) throw new Error('oferta não encontrada');
+  if (offer.kind === 'campanha') return publishCampaign(offer, { targets, at, origin, textOverride });
   targets = expandTargets(targets);
   const wpCfg = getConfig().wordpress || {};
   if (wpCfg.enabled && wpCfg.auto) site = true; // site oficial (/ofertas) recebe tudo o que é publicado
@@ -191,6 +192,28 @@ export async function publishOffer(offerId, { targets = [], templateId, at, orig
     db.prepare('UPDATE offers SET published_count = published_count + 1, last_published_at = ? WHERE id = ?').run(Date.now(), offerId);
   }
   return { queued, skipped, text, link, site: siteResult };
+}
+
+// Campanha / notícia: o texto original com TODOS os links trocados pelos seus (link travado já resolvido entra;
+// o que não deu para abrir sai da mensagem) + a arte da campanha
+export async function publishCampaign(offer, { targets = [], at, origin = 'manual', textOverride } = {}) {
+  targets = expandTargets(targets);
+  if (!targets.length) throw new Error('escolha pelo menos um grupo');
+  let text = textOverride;
+  if (!text) {
+    const { buildOffer } = await import('./mirror.js');
+    const built = await buildOffer(offer.raw_text || '', { stores: ['mercadolivre', 'amazon', 'shopee', 'aliexpress', 'magalu', 'awin'], sites: 'remove', dropFailed: true });
+    if (!built.ok) throw new Error(built.reason);
+    if (!built.links.length) throw new Error('nenhum link dessa campanha virou seu link ainda (resolva os links travados ou cole à mão)');
+    text = built.text.replace(/^[ \t]*👉[ \t]*$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  const when = at ? Number(at) : Date.now();
+  for (const jid of targets) {
+    db.prepare(`INSERT INTO queue (created_at, scheduled_at, offer_id, target_jid, text, image_path, image_url, link_preview, origin)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?)`).run(Date.now(), when, offer.id, jid, text, offer.image_path, origin);
+  }
+  db.prepare('UPDATE offers SET published_count = published_count + 1, last_published_at = ? WHERE id = ?').run(Date.now(), offer.id);
+  return { queued: targets.length, skipped: 0, text, link: '' };
 }
 
 // Foto que veio do grupo de origem: por padrão não usamos (costuma ter a marca/QR code de outro grupo).

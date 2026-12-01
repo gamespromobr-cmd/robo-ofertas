@@ -271,3 +271,26 @@ export function listItemTitle(listTitle, label) {
   if (base && label) return `${base} — ${label}`;
   return label || base;
 }
+
+
+// Post de CAMPANHA / notícia: vários links para páginas de ofertas, categorias e cupons, quase sem preço de produto.
+// Ex.: "Últimas horas de Black dos Sonhos na Amazon" com "Confira as melhores ofertas", "20% OFF em Acessórios", cupons...
+const SOCIAL_LINK = /chat\.whatsapp|wa\.me|whatsapp\.com\/channel|t\.me\/|instagram\.com|tiktok\.com|youtube\.com|youtu\.be|godg\.me|linktr\.ee/i;
+export function detectCampaign(text) {
+  if (!text) return null;
+  const links = extractUrls(text).filter((u) => !SOCIAL_LINK.test(u.url));
+  const prices = (text.match(/R\$\s?\d/g) || []).length;
+  const words = /(cupo(m|ns)|%\s?off|confira|melhores ofertas|black|campanha|sele[cç][aã]o|categoria|esquenta|semana|liquida|festival|p[aá]gina de ofertas|ofertas do dia|desconto em)/i;
+  const isCamp = (links.length >= 2 && prices <= 1 && words.test(text))
+    || (links.length === 1 && prices === 0 && /(confira (as|todas)|melhores ofertas|p[aá]gina de ofertas|sele[cç][aã]o de ofertas|todas as ofertas)/i.test(text));
+  if (!isCamp) return null;
+  const noLinks = links.reduceRight((t, u) => t.slice(0, u.index) + t.slice(u.index + u.raw.length), text);
+  const lines = noLinks.split('\n').map((l) => stripEmoji(l).replace(/[*_~`]/g, '').trim()).filter((l) => l.length > 3);
+  const title = (lines[0] || 'Ofertas').slice(0, 120);
+  const coupons = [...new Set([
+    ...[...text.matchAll(/```\s*([A-Z0-9][A-Z0-9_-]{3,24})\s*```/g)].map((m) => m[1]),
+    ...[...text.matchAll(/cupom\s*:?\s*\*?`*([A-Z0-9][A-Z0-9_-]{3,24})/gi)].map((m) => m[1]).filter((c) => /[A-Z]/.test(c) && /\d|[A-Z]{4,}/.test(c)),
+  ])].filter((c) => !/^(CUPOM|LINK|OFERTA)$/i.test(c));
+  const highlights = lines.slice(1).filter((l) => /%\s?off|ganhe|gr[aá]tis|at[eé]\s*\d+%/i.test(l) && !/^cupom/i.test(l)).slice(0, 4);
+  return { title, store: storeFromText(text), coupons, highlights, links: links.map((u) => u.url) };
+}

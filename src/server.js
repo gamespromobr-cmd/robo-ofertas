@@ -247,8 +247,19 @@ export function createServer({ wa }) {
     const id = Number(req.body.id);
     db.prepare('UPDATE offers SET ext_tries = COALESCE(ext_tries, 0) + 1 WHERE id = ?').run(id);
     if (!req.body.url) return res.json({ ok: false });
+    // Campanha: cada link travado dela é guardado na memória (na hora de publicar, vira o seu link)
+    const k = db.prepare('SELECT kind FROM offers WHERE id = ?').get(id);
+    if (k?.kind === 'campanha') {
+      const final = String(req.body.url);
+      const store = detectStore(final);
+      if (!store || !req.body.orig) return res.json({ ok: false, error: 'o link não abriu uma loja' });
+      rememberLink(String(req.body.orig), final, store, null, 'link aberto pela extensão do Chrome');
+      return res.json({ ok: true, status: 'ok' });
+    }
     try {
       const o = await setOfferLink(id, req.body.url, req.body.image, 'link aberto pela extensão do Chrome');
+      const inst = parseInstallments(String(req.body.installments || '').slice(0, 120));
+      if (inst || req.body.pix) db.prepare('UPDATE offers SET installments = COALESCE(installments, ?), pix = MAX(COALESCE(pix,0), ?) WHERE id = ?').run(inst, req.body.pix ? 1 : 0, id);
       // Já converte para o seu link de afiliado: a oferta fica pronta para publicar
       if (o.status === 'ok') { try { await ensureAffiliate(o); } catch (e) { return res.json({ ok: true, status: o.status, warning: e.message }); } }
       res.json({ ok: true, status: o.status });
