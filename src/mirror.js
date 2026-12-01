@@ -148,7 +148,7 @@ async function storePhoto(built, idx = 0) {
   const url = first.final || first.from;
   let imgUrl = null;
   const asin = first.store === 'amazon' && amazonAsin(url);
-  if (asin) imgUrl = amazonImage(asin);
+  if (asin) imgUrl = await (await import('./amzphoto.js')).amazonPhoto(asin);
   else if (first.store === 'mercadolivre') {
     try { imgUrl = await (await import('./photos.js')).mlPhoto(url); } catch { /* sem sessão do ML */ }
   }

@@ -261,9 +261,8 @@ async function quickResolve(item) {
       };
       chrome.tabs.onUpdated.addListener(onUpd);
     });
-    // Amazon: o robô monta a foto pelo código do produto, então fecha na hora.
-    // Mercado Livre, Shopee e outras: espera a foto aparecer na página (até 6 s) e já manda junto.
-    if (finalUrl && !/amazon\.com\.br/.test(new URL(finalUrl).hostname)) {
+    // Todas as lojas: espera a foto principal aparecer na página (até 6 s) e já manda junto com o link.
+    if (finalUrl) {
       const until = Date.now() + 6000;
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 800));
@@ -279,10 +278,11 @@ async function quickResolve(item) {
   }
   if (!finalUrl) return { error: 'o link não chegou numa loja em 20 s' };
   // A página não mostrou a foto a tempo: lê a foto por trás (sem abrir aba)
-  if (!extra.image && !/amazon\.com\.br|mercadoli[bv]re/.test(finalUrl)) {
+  if (!extra.image && !/mercadoli[bv]re/.test(finalUrl)) {
     try {
       const html = (await (await fetch(finalUrl, { credentials: 'include' })).text()).slice(0, 800000);
-      const m = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+      const m = html.match(/data-old-hires="(https:[^"]+)"/) || html.match(/"hiRes":"(https:[^"]+)"/)
+        || html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
       if (m && /^https:/.test(m[1])) extra.image = m[1].replace(/&amp;/g, '&');
     } catch { /* segue sem */ }
   }

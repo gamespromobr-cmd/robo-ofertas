@@ -43,7 +43,7 @@ async function setOfferLink(id, rawUrl, rawImage, note) {
   let url = String(rawUrl || '').trim();
   if (!/^https?:\/\//.test(url)) throw new Error('cole um link começando com http');
   const img = bigImage(String(rawImage || '').trim());
-  if (/^https:\/\/[^\s"'<>]+$/.test(img)) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(img.slice(0, 600), id);
+  if (/^https:\/\/[^\s"'<>]+$/.test(img)) db.prepare('UPDATE offers SET image_url = ?, photo_ok = 1 WHERE id = ?').run(img.slice(0, 600), id);
   const cfg = getConfig();
   const awinMap = await awinDomains(cfg.credentials.awin);
   let store = detectStore(url, new Set(awinMap.keys()));
@@ -214,9 +214,12 @@ export function createServer({ wa }) {
           AND (product_url = ? OR product_url LIKE ?) ORDER BY created_at DESC LIMIT 1`).get(Date.now() - 48 * 3600000, clean, clean + '%');
       if (twin) {
         const okImg = /^https:\/\/[^\s"'<>]+$/.test(img) ? img.slice(0, 600) : null;
-        db.prepare(`UPDATE offers SET image_url = COALESCE(image_url, ?), installments = COALESCE(installments, ?), pix = MAX(COALESCE(pix,0), ?),
-            old_price = COALESCE(old_price, ?), updated_at = ? WHERE id = ?`)
-          .run(okImg, parseInstallments(String(b.installments || '')), b.pix ? 1 : 0, Number(b.oldPrice) || null, Date.now(), twin.id);
+        // A foto da página (a que você está vendo) vale mais que o atalho pelo código; e a oferta sobe para o topo do Feed
+        db.prepare(`UPDATE offers SET image_url = CASE WHEN ? IS NOT NULL AND (image_url IS NULL OR image_url LIKE '%images/P/%') THEN ? ELSE image_url END,
+            photo_ok = CASE WHEN ? IS NOT NULL THEN 1 ELSE photo_ok END,
+            installments = COALESCE(installments, ?), pix = MAX(COALESCE(pix,0), ?),
+            old_price = COALESCE(old_price, ?), updated_at = ?, created_at = ? WHERE id = ?`)
+          .run(okImg, okImg, okImg, parseInstallments(String(b.installments || '')), b.pix ? 1 : 0, Number(b.oldPrice) || null, Date.now(), Date.now(), twin.id);
         try { (await import('./photos.js')).sharePhotos(); } catch { /* segue */ }
         logEvent('extensao', `oferta capturada completou a do grupo: ${twin.title}`, { store });
         return res.json({ id: twin.id, status: 'ok', store, note: `essa oferta já estava no Feed (de ${twin.source_name || 'um grupo'}): completei a foto e mantive o preço com cupom de lá` });

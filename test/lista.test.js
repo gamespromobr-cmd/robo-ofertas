@@ -388,3 +388,17 @@ test('Magalu: monta o link com a identificação tirada de um link seu', async (
   assert.equal(r.url, 'https://www.magazineluiza.com.br/jogo-gta-vi/p/kj8h21/ga/0001/?partner_id=999&promoter_id=777&utm_source=divulgador&utm_campaign=gamespromo');
   assert.equal(r.productKey, 'magalu:kj8h21');
 });
+
+test('Amazon: foto vazia do atalho é trocada pela foto da página do produto', async () => {
+  const { amazonPhoto } = await import('../src/amzphoto.js');
+  const old = globalThis.fetch;
+  globalThis.fetch = async (u) => {
+    u = String(u);
+    if (u.includes('images/P/')) return new Response(new Uint8Array(43), { status: 200, headers: { 'content-type': 'image/gif', 'content-length': '43' } });
+    if (u.includes('/dp/B0TESTE001')) return new Response('<img id="landingImage" data-old-hires="https://m.media-amazon.com/images/I/71abc._AC_SL1500_.jpg">', { status: 200 });
+    return new Response('', { status: 404 });
+  };
+  try {
+    assert.equal(await amazonPhoto('B0TESTE001'), 'https://m.media-amazon.com/images/I/71abc._AC_SL1500_.jpg');
+  } finally { globalThis.fetch = old; }
+});

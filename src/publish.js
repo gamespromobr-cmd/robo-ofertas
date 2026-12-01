@@ -148,6 +148,18 @@ export async function publishOffer(offerId, { targets = [], templateId, at, orig
   if (wpCfg.enabled && wpCfg.auto) site = true; // site oficial (/ofertas) recebe tudo o que é publicado
   if (!targets.length && !site) throw new Error('escolha pelo menos um grupo (ou o site)');
   const aff = await ensureAffiliate(offer);
+  // Amazon: antes de publicar, garante a foto de verdade (o atalho pelo código às vezes vem vazio)
+  {
+    const o = db.prepare('SELECT store, product_url, image_url, image_path, photo_ok FROM offers WHERE id = ?').get(offerId);
+    if (o?.store === 'amazon' && !o.image_path && (!o.image_url || (!o.photo_ok && /images\/P\//.test(o.image_url)))) {
+      try {
+        const { amazonPhoto } = await import('./amzphoto.js');
+        const { amazonAsin } = await import('./links.js');
+        const img = await amazonPhoto(amazonAsin(o.product_url || aff.productUrl || ''));
+        if (img) db.prepare('UPDATE offers SET image_url = ?, photo_ok = 1 WHERE id = ?').run(img, offerId);
+      } catch { /* segue com o que tem */ }
+    }
+  }
   const fresh0 = db.prepare('SELECT * FROM offers WHERE id = ?').get(offerId);
   const link = publicLink(aff, fresh0);
   const text = textOverride ? textOverride.replace(/\{link\}/g, link) : renderTemplate(getTemplate(templateId, fresh0.store).body, fresh0, link);

@@ -278,8 +278,13 @@ export async function fillStorePhoto(offerId) {
   // Amazon: a foto sai direto pelo código do produto (ASIN), sem abrir a página
   const asin = o.store === 'amazon' && amazonAsin(o.product_url);
   if (asin) {
-    db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(amazonImage(asin), offerId);
-    dropGroupPhoto(offerId);
+    // Confere a foto: o atalho pelo código às vezes vem vazio; aí pega a foto da página do produto
+    const { amazonPhoto } = await import('./amzphoto.js');
+    const img = await amazonPhoto(asin);
+    if (img) {
+      db.prepare('UPDATE offers SET image_url = ?, photo_ok = 1 WHERE id = ? AND image_url IS NULL').run(img, offerId);
+      dropGroupPhoto(offerId);
+    }
     return;
   }
   if (o.store === 'mercadolivre') {
@@ -532,12 +537,8 @@ export function recategorizeOld() {
 export function backfillAmazonPhotos() {
   db.prepare("UPDATE offers SET image_url = REPLACE(REPLACE(image_url, '._SL500_.', '._SCRMZZZZZZ_.'), '._SL1000_.', '._SCRMZZZZZZ_.') WHERE image_url LIKE '%m.media-amazon.com/images/P/%._SL%'").run();
   db.prepare("UPDATE resolved_links SET image_url = REPLACE(image_url, '._SL1000_.', '._SCRMZZZZZZ_.') WHERE image_url LIKE '%m.media-amazon.com/images/P/%._SL1000_.%'").run();
-  const rows = db.prepare("SELECT id, product_url FROM offers WHERE store = 'amazon' AND image_url IS NULL AND product_url IS NOT NULL").all();
-  for (const r of rows) {
-    const asin = amazonAsin(r.product_url);
-    if (asin) db.prepare('UPDATE offers SET image_url = ? WHERE id = ?').run(amazonImage(asin), r.id);
-  }
-  return rows.length;
+  // As fotos da Amazon são conferidas pelo PhotoRunner (checkAmazonPhotos), que troca as vazias
+  return 0;
 }
 
 export function crossMatchAll() {

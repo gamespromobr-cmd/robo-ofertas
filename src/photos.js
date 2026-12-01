@@ -90,13 +90,31 @@ export async function fillMlPhotos(limit = 10) {
 // A mesma loja/produto já tem foto em outra oferta (de outro grupo, capturada pela extensão...): usa ela
 export function sharePhotos() {
   return db.prepare(`UPDATE offers SET image_url = (
-      SELECT x.image_url FROM offers x WHERE x.image_url IS NOT NULL AND x.id != offers.id
+      SELECT x.image_url FROM offers x WHERE x.image_url IS NOT NULL AND x.id != offers.id AND (x.photo_ok = 1 OR x.image_url NOT LIKE '%images/P/%')
         AND (x.product_url = offers.product_url OR (offers.product_key IS NOT NULL AND x.product_key = offers.product_key))
       ORDER BY x.created_at DESC LIMIT 1)
     WHERE image_url IS NULL AND image_path IS NULL AND product_url IS NOT NULL AND created_at > ?
-      AND EXISTS (SELECT 1 FROM offers x WHERE x.image_url IS NOT NULL AND x.id != offers.id
+      AND EXISTS (SELECT 1 FROM offers x WHERE x.image_url IS NOT NULL AND x.id != offers.id AND (x.photo_ok = 1 OR x.image_url NOT LIKE '%images/P/%')
         AND (x.product_url = offers.product_url OR (offers.product_key IS NOT NULL AND x.product_key = offers.product_key)))`)
     .run(Date.now() - 72 * 3600000).changes;
+}
+
+// Amazon: confere as fotos (o atalho pelo código às vezes vem vazio) e completa as que faltam
+export async function checkAmazonPhotos(limit = 15) {
+  const { amazonPhoto, isQuickAmazon } = await import('./amzphoto.js');
+  const { amazonAsin } = await import('./links.js');
+  const rows = db.prepare(`SELECT id, product_url, image_url FROM offers WHERE store = 'amazon' AND product_url IS NOT NULL AND image_path IS NULL
+      AND COALESCE(photo_ok, 0) = 0 AND (image_url IS NULL OR image_url LIKE '%m.media-amazon.com/images/P/%') AND created_at > ?
+      ORDER BY created_at DESC LIMIT ?`).all(Date.now() - 72 * 3600000, limit);
+  let n = 0;
+  for (const r of rows) {
+    const asin = amazonAsin(r.product_url);
+    if (!asin) { db.prepare('UPDATE offers SET photo_ok = 1 WHERE id = ?').run(r.id); continue; }
+    const img = await amazonPhoto(asin);
+    if (img) { db.prepare('UPDATE offers SET image_url = ?, photo_ok = 1 WHERE id = ?').run(img, r.id); n++; }
+    else if (isQuickAmazon(r.image_url)) db.prepare('UPDATE offers SET image_url = NULL WHERE id = ?').run(r.id); // a vazia sai
+  }
+  return n;
 }
 
 // Ofertas do ML que ficaram sem foto (ex.: a sessão estava caída quando chegaram) ganham novas tentativas
@@ -108,13 +126,14 @@ export function retryMlPhotos() {
 export class PhotoRunner {
   start() {
     const run = async () => {
+      try { await checkAmazonPhotos(15); } catch (e) { console.error('[fotos amazon]', e.message); }
       try { sharePhotos(); } catch { /* segue */ }
       // 1º pela lista "Minhas recomendações" (a página do produto do ML bloqueia o servidor)
       try { await (await import('./mllist.js')).fillMlPhotosFromList(10); } catch (e) { console.error('[fotos lista]', e.message); }
       return fillMlPhotos().catch((e) => console.error('[fotos]', e.message));
     };
     setTimeout(() => { retryMlPhotos(); run(); }, 30000);
-    setInterval(run, 5 * 60000).unref();
+    setInterval(run, 2 * 60000).unref();
     setInterval(retryMlPhotos, 3 * 3600000).unref();
   }
 }
