@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, IMAGES_DIR, logEvent } from './db.js';
-import { getConfig } from './store.js';
+import { getConfig, saveConfig } from './store.js';
 import crypto from 'node:crypto';
 import { detectCampaign, extractNotes } from './parse.js';
 import { parseOfferText, parseCouponOnly, categorize, titleKey, CATEGORY_NAMES, splitMultiOffer, listItemTitle, titleSimilarity } from './parse.js';
@@ -245,6 +245,12 @@ export function crossMatch(offerId) {
         resolve_note=?, updated_at=? WHERE id=? AND status='sem_link'`)
       .run(source.product_url, source.product_key, status, source.image_url, `link da loja achado na mesma oferta de outra fonte (${source.source_name || 'outro grupo'})`, Date.now(), target.id);
     mergeDetails(target, source);
+    // Guarda o link travado dessa oferta como resolvido: o espelhamento que estava aguardando libera sozinho
+    try {
+      for (const u of JSON.parse(target.original_url || '[]')) {
+        if (/desconto\.games|descpromo\.com/i.test(u)) rememberLink(u, source.product_url, target.store, source.image_url, 'mesma oferta de outra fonte');
+      }
+    } catch { /* segue */ }
   };
   if (o.status === 'sem_link') {
     const cands = db.prepare("SELECT * FROM offers WHERE store = ? AND product_url IS NOT NULL AND created_at > ? AND id != ? ORDER BY created_at DESC LIMIT 300").all(o.store, since, o.id);
@@ -564,3 +570,45 @@ export function resetGroupPhotos() {
 // Amazon: foto em alta pelo código do produto. (O formato antigo ._SL1000_ devolvia só 160 px, por isso a foto
 // saía pequena na arte; ._SCRMZZZZZZ_ devolve a foto original da loja, 1000 a 2500 px.)
 export const amazonImage = (asin) => `https://m.media-amazon.com/images/P/${asin}.01._SCRMZZZZZZ_.jpg`;
+
+
+// Post com vários itens (ex.: 3 jogos) que ficou com TODOS os links resolvidos: publica junto, sozinho,
+// como uma mensagem só com a colagem. Só para grupos de origem que NÃO são espelhados
+// (os espelhados saem pelo espelhamento, no formato original, para não sair duas vezes).
+export async function publishReadyBundles() {
+  const cfg = getConfig();
+  if (cfg.autoBundle === false) return 0;
+  const mirrors = (cfg.mirrors || []).filter((m) => m.enabled && m.targets?.length);
+  const targets = cfg.bundleTargets?.length ? cfg.bundleTargets : mirrors[0]?.targets || [];
+  if (!targets.length) return 0;
+  // Só listas que chegaram depois que a função foi ligada (não publica as antigas de uma vez)
+  if (!cfg.autoBundleSince) saveConfig({ ...cfg, autoBundleSince: Date.now() });
+  const since = Math.max(Date.now() - 6 * 3600000, cfg.autoBundleSince || Date.now());
+  const keys = db.prepare(`SELECT bundle_key, source_jid FROM offers WHERE bundle_key IS NOT NULL AND created_at > ? GROUP BY bundle_key
+      HAVING SUM(CASE WHEN status = 'ok' THEN 0 ELSE 1 END) = 0 AND SUM(COALESCE(published_count, 0)) = 0 AND COUNT(*) >= 2`).all(since);
+  let n = 0;
+  for (const k of keys) {
+    if (mirrors.some((m) => m.sources.includes(k.source_jid))) continue; // espelhado: o espelhamento publica
+    const ids = db.prepare('SELECT id FROM offers WHERE bundle_key = ? ORDER BY id').all(k.bundle_key).map((r) => r.id);
+    try {
+      const { publishList } = await import('./publish.js');
+      await publishList(ids, { targets, image: 'colagem' });
+      logEvent('feed', `lista publicada sozinha (todos os links resolvidos): ${ids.length} itens`);
+      n++;
+    } catch (e) {
+      db.prepare('UPDATE offers SET published_count = -1 WHERE bundle_key = ?').run(k.bundle_key); // não tenta de novo
+      logEvent('feed', 'lista pronta não foi publicada', { error: e.message });
+    }
+  }
+  return n;
+}
+
+// Uma vez: ofertas que acharam o link pela mesma oferta de outro grupo (antes de existir a memória) liberam o espelho
+export function rememberCrossMatched() {
+  const rows = db.prepare("SELECT original_url, product_url, store, image_url FROM offers WHERE resolve_note LIKE '%mesma oferta de outra fonte%' AND product_url IS NOT NULL AND created_at > ?").all(Date.now() - 12 * 3600000);
+  let n = 0;
+  for (const r of rows) {
+    try { for (const u of JSON.parse(r.original_url || '[]')) if (/desconto\.games|descpromo\.com/i.test(u)) { rememberLink(u, r.product_url, r.store, r.image_url, 'mesma oferta de outra fonte'); n++; } } catch { /* segue */ }
+  }
+  return n;
+}

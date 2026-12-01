@@ -137,6 +137,7 @@ export class PhotoRunner {
     const run = async () => {
       try { await checkAmazonPhotos(15); } catch (e) { console.error('[fotos amazon]', e.message); }
       try { sharePhotos(); } catch { /* segue */ }
+      try { await (await import('./feed.js')).publishReadyBundles(); } catch (e) { console.error('[listas]', e.message); }
       // 1º pela lista "Minhas recomendações" (a página do produto do ML bloqueia o servidor)
       try { await (await import('./mllist.js')).fillMlPhotosFromList(10); } catch (e) { console.error('[fotos lista]', e.message); }
       return fillMlPhotos().catch((e) => console.error('[fotos]', e.message));
