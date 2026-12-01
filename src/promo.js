@@ -53,7 +53,11 @@ export function isPromoLine(line, sourceSet = new Set()) {
 export function stripPromo(text, source) {
   if (!text) return text;
   const set = learned(source);
-  const out = String(text).split('\n').filter((l) => !isPromoLine(l, set)).join('\n');
+  const lines = String(text).split('\n');
+  let out = lines.filter((l) => !isPromoLine(l, set));
+  // Sobra de formatação que ficou sozinha ("_- _", "* *", "—"): sai também
+  if (out.length < lines.length) out = out.filter((l) => !l.trim() || /[\p{L}\p{N}]/u.test(l) || /\p{Extended_Pictographic}/u.test(l));
+  out = out.join('\n');
   return out.replace(/\n{3,}/g, '\n\n').trim();
 }
 

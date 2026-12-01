@@ -14,7 +14,7 @@ let running = false;
 let pending = []; // [{ id, url, title, price, store }]
 const watched = new Map(); // tabId -> item (aba aberta por você num link travado)
 
-const settings = async () => ({ auto: false, syncSession: false, closeTab: true, ...(await chrome.storage.local.get(['auto', 'syncSession', 'closeTab'])) });
+const settings = async () => ({ auto: false, syncSession: false, closeTab: true, mlTabs: true, photos: true, ...(await chrome.storage.local.get(['auto', 'syncSession', 'closeTab', 'mlTabs', 'photos'])) });
 
 // 3.2: quem vinha das versões antigas tinha o automático ligado. Desliga uma vez; você liga de novo se quiser.
 chrome.runtime.onInstalled.addListener(async () => {
@@ -66,7 +66,12 @@ async function tick(force = false) {
     // sem abrir aba nenhuma e sem mexer em link. Fica ligado mesmo com a correção automática desligada.
     if (s.photos !== false) {
       const { items: fotos = [] } = await api('photos');
-      for (const f of fotos.slice(0, 5)) await photoOne(f);
+      // até 5 por minuto (Mercado Livre: no máximo 3, cada um abre uma aba rápida em segundo plano)
+      let ml = 0;
+      for (const f of fotos) {
+        if (f.store === 'mercadolivre' && ++ml > 3) continue;
+        await photoOne(f);
+      }
     }
     if (s.syncSession) await syncSessions();
   } catch (e) {
@@ -188,8 +193,31 @@ function waitForStore(tabId, ms) {
     chrome.tabs.onUpdated.addListener(onUpd);
   });
 }
+// Mercado Livre: abre o produto numa aba em segundo plano, lê a foto principal e fecha (até 10 s)
+async function photoByTab(url) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  try {
+    const until = Date.now() + 10000;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 800));
+      try {
+        const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readOfferFromPage });
+        if (res?.result?.image && /^https:/.test(res.result.image)) return res.result.image;
+      } catch { /* carregando */ }
+    }
+    return '';
+  } finally { chrome.tabs.remove(tab.id).catch(() => {}); }
+}
+
 async function photoOne(f) {
   let image = '';
+  if (f.store === 'mercadolivre') {
+    const s = await settings();
+    if (s.mlTabs === false) return;
+    try { image = await photoByTab(f.url); } catch (e) { console.warn('[robo] foto ML', e.message); }
+    await api('photo', { id: f.id, image }).catch(() => {});
+    return;
+  }
   try {
     const r = await fetch(f.url, { credentials: 'include', redirect: 'follow' });
     const html = (await r.text()).slice(0, 800000);

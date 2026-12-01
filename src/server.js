@@ -255,7 +255,9 @@ export function createServer({ wa }) {
   });
   // Fotos: ofertas com link da loja mas sem foto (o servidor é bloqueado pelo ML; o seu Chrome não)
   r.get('/ext/photos', (req, res) => {
-    const items = db.prepare(`SELECT id, product_url url FROM offers WHERE product_url IS NOT NULL AND image_url IS NULL AND image_path IS NULL AND store NOT IN ('mercadolivre','amazon') AND status IN ('ok','sem_afiliacao')
+    // Mercado Livre entra também: a página do produto só mostra a foto para um navegador de verdade,
+    // então a extensão abre o produto numa aba em segundo plano (fecha assim que lê a foto)
+    const items = db.prepare(`SELECT id, product_url url, store FROM offers WHERE product_url IS NOT NULL AND image_url IS NULL AND image_path IS NULL AND store != 'amazon' AND status IN ('ok','sem_afiliacao')
         AND created_at > ? AND COALESCE(photo_tries, 0) < 2 ORDER BY created_at DESC LIMIT 15`).all(Date.now() - 72 * 3600000);
     res.json({ items });
   });

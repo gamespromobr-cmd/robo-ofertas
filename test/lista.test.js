@@ -414,3 +414,10 @@ test('divulgação do grupo de origem sai; avisos da oferta ficam', async () => 
   for (let i = 0; i < 4; i++) learnPromo('g2', `Produto ${i}\nR$ ${i}0,00\nObrigado por fazer parte da família dos caçadores de ofertas`);
   assert.doesNotMatch(stripPromo('Produto X\nR$ 10,00\nObrigado por fazer parte da família dos caçadores de ofertas', 'g2'), /família/);
 });
+
+test('sobra de formatação da divulgação removida ("_- _")', async () => {
+  const { stripPromo } = await import('../src/promo.js');
+  const out = stripPromo('*Jogo X - PS5*\n👉 https://amzn.to/a\nR$ 99,90\n\n_- _\n_Rede Low Games - Conseguiu comprar no precinho?_\n_Marque #LowGames nas redes pra gente saber!_', 'g3');
+  assert.doesNotMatch(out, /_- _|Low Games/);
+  assert.match(out, /R\$ 99,90/);
+});

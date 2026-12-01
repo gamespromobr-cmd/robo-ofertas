@@ -8,10 +8,10 @@ function load() {
       : items.length ? items.map((it, i) => `<li><div><b title="${esc(it.title)}">${esc(it.title)}</b><span class="muted">${esc(it.store || '')} ${brl(it.price)}</span></div><button data-i="${i}">Resolver</button></li>`).join('')
       : '<li class="muted">Nenhum link travado agora ✔</li>';
     document.querySelectorAll('#list button').forEach((b) => (b.onclick = () => chrome.runtime.sendMessage({ type: 'open', item: items[b.dataset.i] }, () => window.close())));
-    for (const k of ['auto', 'closeTab', 'syncSession']) $('#' + k).checked = !!r?.settings?.[k];
+    for (const k of ['auto', 'closeTab', 'syncSession', 'mlTabs']) $('#' + k).checked = !!r?.settings?.[k];
   });
 }
-for (const k of ['auto', 'closeTab', 'syncSession']) {
+for (const k of ['auto', 'closeTab', 'syncSession', 'mlTabs']) {
   $('#' + k).onchange = (e) => chrome.runtime.sendMessage({ type: 'settings', value: { [k]: e.target.checked } }, () => {
     if (k === 'syncSession' && e.target.checked) chrome.runtime.sendMessage({ type: 'sync' }, (r) => ($('#sync').textContent = r?.error ? r.error : `ML: ${r?.mercadolivre || '-'} · Amazon: ${r?.amazon || '-'}`));
   });
