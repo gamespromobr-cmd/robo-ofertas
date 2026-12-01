@@ -53,6 +53,10 @@ if (!getConfig().migrations?.siteDaily) {
   const c = getConfig();
   saveConfig({ ...c, wordpress: { ...c.wordpress, auto: false }, migrations: { ...(c.migrations || {}), siteDaily: true } });
 }
+if (!getConfig().migrations?.campaigns2) {
+  setTimeout(() => import('./feed.js').then((m) => console.log(`[migração] ${m.unclassifyWrongCampaigns()} ofertas voltaram a ser produto`)).catch(() => {}), 5000);
+  saveConfig({ ...getConfig(), migrations: { ...(getConfig().migrations || {}), campaigns2: true } });
+}
 if (!getConfig().migrations?.campaigns) {
   import('./feed.js').then((m) => m.reclassifyCampaigns()).then((n) => console.log(`[migração] ${n} posts viraram campanha`)).catch(() => {});
   saveConfig({ ...getConfig(), migrations: { ...(getConfig().migrations || {}), campaigns: true } });

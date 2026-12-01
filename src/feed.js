@@ -397,6 +397,25 @@ export async function reclassifyCampaigns() {
   return n;
 }
 
+// Desfaz a campanha de quem é oferta de produto (tinha preço): lê de novo e manda resolver
+export function unclassifyWrongCampaigns() {
+  const rows = db.prepare("SELECT id, raw_text FROM offers WHERE kind = 'campanha' AND created_at > ?").all(Date.now() - 72 * 3600000);
+  let n = 0;
+  for (const r of rows) {
+    if (detectCampaign(r.raw_text)) continue;
+    const p = parseOfferText(r.raw_text);
+    if (!p?.title) continue;
+    const { category } = categorize(p.title);
+    db.prepare(`UPDATE offers SET kind = NULL, title = ?, store = ?, category = ?, price = ?, coupon = ?, installments = ?, pix = ?, original_url = ?,
+        image_path = NULL, photo_ok = 0, status = 'pendente', resolve_note = NULL WHERE id = ?`)
+      .run(p.title, p.store, category, p.price ?? null, p.coupon, p.installments, p.pix ? 1 : 0, JSON.stringify(p.urls.map((u) => u.url)), r.id);
+    resolving.push(r.id);
+    n++;
+  }
+  if (n) pump();
+  return n;
+}
+
 async function insertCampaign({ source, sourceName, text, camp }) {
   const dedupe = `camp|${titleKey(camp.store, camp.title)}`;
   const dup = db.prepare('SELECT id FROM offers WHERE dedupe_key = ? AND created_at > ?').get(dedupe, Date.now() - 6 * 3600000);

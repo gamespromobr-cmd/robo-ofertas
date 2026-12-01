@@ -319,3 +319,12 @@ test('campanha/notícia: detecta, pega cupons e não confunde com lista de produ
   assert.deepEqual(c.coupons, ['TECH20', 'LEGO15']);
   assert.equal(detectCampaign('Headset (Amazon)\nPreto 👉 https://amzn.to/a\nR$ 114,99\nBranco 👉 https://amzn.to/b\nR$ 124,99'), null);
 });
+
+test('link de "resgate o cupom" não vira o link do produto, e oferta com preço não é campanha', async () => {
+  const { parseOfferText, detectCampaign } = await import('../src/parse.js');
+  const t = '*Grand Theft Auto Gta VI - Playstation 5 - (Shopee)*\n\nResgate aqui o cupom de 20% OFF\n👉 https://desconto.games/Vcyx9Cb\n\nCompre aqui\n👉 https://desconto.games/ykQccdV\nR$ 374,27 no PIX';
+  const p = parseOfferText(t);
+  assert.deepEqual(p.urls.map((u) => u.url), ['https://desconto.games/ykQccdV']);
+  assert.deepEqual(p.couponUrls, ['https://desconto.games/Vcyx9Cb']);
+  assert.equal(detectCampaign(t), null);
+});

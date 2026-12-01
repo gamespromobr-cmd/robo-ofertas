@@ -52,9 +52,17 @@ export function isPixPrice(text) {
   return /R\$\s?[\d.,]+\s*(?:à vista\s*)?(?:no|via|pelo|com)\s*pix\b/i.test(text || '') || /\bpix\s*[:\-–]?\s*R\$\s?\d/i.test(text || '');
 }
 
+// Link de "Resgate o cupom aqui 👉" não é o produto: sai da lista de links do produto (fica em couponUrls)
+export function isCouponLink(text, u) {
+  const before = text.slice(Math.max(0, u.index - 120), u.index).split('\n').slice(-2).join(' ');
+  return /resgat|pegue o cupom|ative o cupom|cupo(m|ns)\s*(aqui|:)?\s*(👉|➡️|:)?\s*$|todos os cupons/i.test(before) && !/compre|produto|oferta aqui|link da oferta/i.test(before.split('\n').pop() || '');
+}
+
 export function parseOfferText(text) {
   if (!text) return null;
-  const urls = extractUrls(text);
+  const allUrls = extractUrls(text);
+  const couponUrls = allUrls.filter((u) => isCouponLink(text, u));
+  const urls = allUrls.length > couponUrls.length ? allUrls.filter((u) => !couponUrls.includes(u)) : allUrls;
   const noLinks = urls.reduceRight((t, u) => t.slice(0, u.index) + t.slice(u.index + u.raw.length), text);
   const lines = noLinks.split('\n').map((l) => l.trim()).filter(Boolean);
 
@@ -93,7 +101,7 @@ export function parseOfferText(text) {
   const pix = isPixPrice(text);
   const freeShipping = /frete\s*gr[aá]tis/i.test(text);
 
-  return { title, store, price, oldPrice, discount, coupon, installments, pix, freeShipping, urls };
+  return { title, store, price, oldPrice, discount, coupon, installments, pix, freeShipping, urls, couponUrls: couponUrls.map((u) => u.url) };
 }
 
 // Mensagem só de cupom (sem produto): "Novo Cupom no Mercado Livre | 10% OFF em R$79 | Cupom: BLACKFRIDAY"
@@ -281,7 +289,7 @@ export function detectCampaign(text) {
   const links = extractUrls(text).filter((u) => !SOCIAL_LINK.test(u.url));
   const prices = (text.match(/R\$\s?\d/g) || []).length;
   const words = /(cupo(m|ns)|%\s?off|confira|melhores ofertas|black|campanha|sele[cç][aã]o|categoria|esquenta|semana|liquida|festival|p[aá]gina de ofertas|ofertas do dia|desconto em)/i;
-  const isCamp = (links.length >= 2 && prices <= 1 && words.test(text))
+  const isCamp = (links.length >= 2 && prices === 0 && words.test(text))
     || (links.length === 1 && prices === 0 && /(confira (as|todas)|melhores ofertas|p[aá]gina de ofertas|sele[cç][aã]o de ofertas|todas as ofertas)/i.test(text));
   if (!isCamp) return null;
   const noLinks = links.reduceRight((t, u) => t.slice(0, u.index) + t.slice(u.index + u.raw.length), text);
