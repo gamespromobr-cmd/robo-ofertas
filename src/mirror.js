@@ -9,7 +9,7 @@ import { convertLink, awinDomains, detectStore, isShortener, amazonAsin } from '
 import { amazonImage, rememberedFinal, linkEvents } from './feed.js';
 import { db as mdb } from './db.js';
 import { renderArt, renderCollage, renderCampaign } from './art.js';
-import { detectCampaign, splitMultiOffer, dropSoldOutCoupon, couponPostKind } from './parse.js';
+import { detectCampaign, splitMultiOffer, dropSoldOutCoupon, couponPostKind, isCouponLink } from './parse.js';
 import { fetchProductInfo } from './search.js';
 import { publicLink } from './publish.js';
 
@@ -76,6 +76,11 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   // Substitui do fim para o começo para não bagunçar as posições
   for (const u of [...urls].reverse()) {
     let replacement = null;
+    // "Resgate aqui o cupom 👉 desconto.games/..." travado: o link some (o texto do cupom fica); não segura o post
+    if (LOCKED_HOST.test(u.url) && !rememberedFinal(u.url) && isCouponLink(text, u)) {
+      out = out.slice(0, u.index) + out.slice(u.index + u.raw.length);
+      continue;
+    }
     try {
       const r = await convertLink(rememberedFinal(u.url) || u.url, cfg.credentials, { enabledStores: m.stores, awinMap });
       if (r.store && !r.skipped && r.url) {
@@ -228,7 +233,7 @@ export class Mirrorer {
     const cfg = getConfig();
     mdb.prepare('DELETE FROM mirror_waiting WHERE created_at < ?').run(Date.now() - 12 * 3600000);
     for (const w of mdb.prepare("SELECT * FROM mirror_waiting WHERE COALESCE(kind, 'link') = 'link' ORDER BY created_at").all()) {
-      const locked = extractUrls(w.text).filter((u) => LOCKED_HOST.test(u.url));
+      const locked = extractUrls(w.text).filter((u) => LOCKED_HOST.test(u.url) && !isCouponLink(w.text, u));
       if (locked.some((u) => !rememberedFinal(u.url))) continue; // ainda falta resolver algum
       const mirror = cfg.mirrors.find((x) => String(x.id) === String(w.mirror_id) && x.enabled);
       mdb.prepare('DELETE FROM mirror_waiting WHERE id = ?').run(w.id);

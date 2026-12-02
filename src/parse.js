@@ -259,7 +259,9 @@ const HYPE_LINE = /^(ainda (est[aá]|t[aá]) dispon[ií]vel|voltou|corre+|aprove
 
 export function splitMultiOffer(text) {
   if (!text) return null;
-  const urls = extractUrls(text).filter((u) => !IGNORE_URL.test(u.url));
+  // Link de "Resgate aqui o cupom 👉" não é um produto da lista: fica como detalhe do produto de cima
+  const couponSet = new Set(extractUrls(text).filter((u) => isCouponLink(text, u)).map((u) => u.url));
+  const urls = extractUrls(text).filter((u) => !IGNORE_URL.test(u.url) && !couponSet.has(u.url));
   if (urls.length < 2) return null;
   if ((text.match(/R\$\s?\d/g) || []).length < 2) return null;
 
@@ -282,7 +284,7 @@ export function splitMultiOffer(text) {
       }
       continue;
     }
-    const lineUrls = extractUrls(line).filter((u) => !IGNORE_URL.test(u.url));
+    const lineUrls = extractUrls(line).filter((u) => !IGNORE_URL.test(u.url) && !couponSet.has(u.url));
     const sh = !lineUrls.length && storeHeader(line);
     if (sh) {
       close();
