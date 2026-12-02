@@ -9,6 +9,7 @@ import { convertLink, awinDomains } from './links.js';
 import { publishToWordpress } from './wp.js';
 import { artFileFor, collageFile } from './art.js';
 import { alert } from './alerts.js';
+import { recordSent, findSent } from './dupes.js';
 
 const STORE_LABEL = {
   mercadolivre: 'Mercado Livre', amazon: 'Amazon', shopee: 'Shopee', aliexpress: 'AliExpress', magalu: 'Magalu',
@@ -185,6 +186,11 @@ export async function publishOffer(offerId, { targets = [], templateId, at, orig
     const dup = fresh.product_key && db.prepare(`SELECT 1 FROM queue q JOIN offers o ON o.id = q.offer_id
         WHERE q.target_jid = ? AND o.product_key = ? AND q.status IN ('pendente','enviando','enviada') AND q.created_at > ?`)
       .get(jid, fresh.product_key, Date.now() - 86400000);
+    // Automático (Divulgador): produto que já foi para o grupo por outro caminho (espelhamento, à mão) também não repete
+    if (!dup && origin !== 'manual' && fresh.product_key && findSent(jid, [fresh.product_key], fresh.title).length) {
+      skipped++;
+      continue;
+    }
     if (dup && origin !== 'manual') {
       skipped++;
       continue;
@@ -390,6 +396,13 @@ export class QueueWorker {
       // Foto não carregou: manda com a prévia do link em vez de texto puro
       await this.wa.sendToGroup(item.target_jid, { text: item.text, image, linkPreview: !image && (!!item.link_preview || !!item.image_url || !!item.image_path) });
       db.prepare("UPDATE queue SET status='enviada', sent_at=?, attempts=attempts+1 WHERE id=?").run(Date.now(), item.id);
+      // Anota o produto como já publicado nesse grupo (a próxima vinda dele vira "duplicada")
+      if (item.offer_id) {
+        try {
+          const o = db.prepare('SELECT product_key, title, price, source_jid, source_name FROM offers WHERE id = ?').get(item.offer_id);
+          if (o) recordSent({ target: item.target_jid, productKeys: [o.product_key], title: o.title, via: item.origin || 'fila', source: o.source_jid, sourceName: o.source_name, preview: item.text, price: o.price });
+        } catch (e) { logEvent('fila', 'não anotou o produto publicado', { id: item.id, error: e.message }); }
+      }
     } catch (e) {
       const attempts = item.attempts + 1;
       if (attempts >= 3) {

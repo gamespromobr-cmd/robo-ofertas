@@ -27,6 +27,7 @@ import { mlPhotoState } from './photos.js';
 import { pickGroup, countSmartClick, smartStats } from './smartlink.js';
 import { siteDailyStatus, runSiteDaily } from './siteauto.js';
 import { conn, checkAll } from './health.js';
+import { listDisputes, getDispute, markDecided, pendingDisputes, expireDisputes } from './dupes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -65,7 +66,7 @@ async function setOfferLink(id, rawUrl, rawImage, note) {
   return db.prepare('SELECT * FROM offers WHERE id = ?').get(id);
 }
 
-export function createServer({ wa }) {
+export function createServer({ wa, mirrorer }) {
   const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
   const readAuth = () => { try { return JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8')); } catch { return null; } };
   const PASSWORD = process.env.ADMIN_PASSWORD;
@@ -384,7 +385,7 @@ export function createServer({ wa }) {
     const cfg = getConfig();
     return {
       wa: wa.snapshot(), stores: STORES, configured: configuredStores(cfg.credentials), defaultMirror: DEFAULT_MIRROR,
-      defaultAutomation: DEFAULT_AUTOMATION, categories: CATEGORY_NAMES, queue: queueSummary(),
+      defaultAutomation: DEFAULT_AUTOMATION, categories: CATEGORY_NAMES, queue: queueSummary(), disputes: pendingDisputes(),
     };
   }));
   // Sessões (cookies) e a API do ML não voltam inteiras para o navegador: a extensão atualiza o cookie no servidor
@@ -684,6 +685,32 @@ export function createServer({ wa }) {
   r.post('/api/queue/retry/:id', h((req) => {
     db.prepare("UPDATE queue SET status='pendente', attempts=0, scheduled_at=? WHERE id=?").run(Date.now(), req.params.id);
     return { ok: true };
+  }));
+
+  // Ofertas duplicadas (disputa): você decide se vai pra fila ou não
+  r.get('/api/disputes', h((req) => { expireDisputes(); return listDisputes(req.query.status ?? 'pendente'); }));
+  r.post('/api/disputes/:id/send', h(async (req) => {
+    const d = getDispute(Number(req.params.id));
+    if (!d || d.status !== 'pendente') throw new Error('essa duplicada já foi decidida ou expirou');
+    const mirror = getConfig().mirrors.find((x) => String(x.id) === String(d.mirror_id));
+    if (!mirror) throw new Error('o espelhamento dessa oferta não existe mais');
+    if (!mirror.enabled) throw new Error('o espelhamento dessa oferta está desligado');
+    markDecided(d.id, 'enviada', 'indo para o grupo…');
+    mirrorer.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: d.text, getMedia: null, mediaType: null, source: d.source, force: true, disputeId: d.id });
+    return { ok: true };
+  }));
+  r.post('/api/disputes/discard', h((req) => {
+    if (req.body.all) return { n: db.prepare("UPDATE disputes SET status='descartada', decided_at=? WHERE status='pendente'").run(Date.now()).changes };
+    let n = 0;
+    for (const id of req.body.ids || []) n += markDecided(Number(id), 'descartada');
+    return { n };
+  }));
+  r.post('/api/disputes/config', h((req) => {
+    const cfg = getConfig();
+    const b = req.body || {};
+    const hours = Math.min(72, Math.max(1, Number(b.hours) || 12));
+    saveConfig({ ...cfg, duplicates: { ...(cfg.duplicates || {}), enabled: b.enabled !== false, hours, prioritySources: (b.prioritySources || []).map(String) } });
+    return masked();
   }));
 
   // Divulgador automático

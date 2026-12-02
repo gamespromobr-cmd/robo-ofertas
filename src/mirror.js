@@ -12,6 +12,9 @@ import { renderArt, renderCollage, renderCampaign } from './art.js';
 import { detectCampaign, splitMultiOffer, dropSoldOutCoupon, couponPostKind, isCouponLink } from './parse.js';
 import { fetchProductInfo } from './search.js';
 import { publicLink } from './publish.js';
+import { dupesConfig, findSent, recordSent, createDispute, pendingDisputes, isPriority } from './dupes.js';
+import { alert } from './alerts.js';
+import { saveConfig } from './store.js';
 
 const LOCKED_HOST = /desconto\.games|descpromo\.com|godg\.me\/r/i;
 const FAIL = '\u0000falhou\u0000';
@@ -205,10 +208,16 @@ function stripUrls(text) {
   return tidy(extractUrls(text).reverse().reduce((t, u) => t.slice(0, u.index) + t.slice(u.index + u.raw.length), text));
 }
 
+// Mensagens liberadas ao mesmo tempo: as da fonte prioritária primeiro (a ordem de chegada vale entre as demais)
+function byPriority(rows, cfg) {
+  return [...rows].sort((a, b) => Number(isPriority(b.source, cfg)) - Number(isPriority(a.source, cfg)));
+}
+
 // ---------------- Processamento em tempo real ----------------
 export class Mirrorer {
-  constructor({ sendToGroup }) {
+  constructor({ sendToGroup, groupName }) {
     this.sendToGroup = sendToGroup; // async (jid, { text, image, video, linkPreview })
+    this.groupName = groupName || ((jid) => jid);
     this.pending = new Map(); // `${mirrorId}|${source}` -> { timer, lastSentAt, latest }
     this.queue = Promise.resolve();
     // Mensagem que esperava a foto: tenta de novo a cada 3 min (o robô vai buscando as fotos); desiste em 30 min
@@ -222,7 +231,7 @@ export class Mirrorer {
 
   retryPhotoWaiting() {
     const cfg = getConfig();
-    for (const w of mdb.prepare("SELECT * FROM mirror_waiting WHERE kind = 'foto' ORDER BY created_at").all()) {
+    for (const w of byPriority(mdb.prepare("SELECT * FROM mirror_waiting WHERE kind = 'foto' ORDER BY created_at").all(), cfg)) {
       const mirror = cfg.mirrors.find((x) => String(x.id) === String(w.mirror_id) && x.enabled);
       mdb.prepare('DELETE FROM mirror_waiting WHERE id = ?').run(w.id);
       if (!mirror) continue;
@@ -230,14 +239,15 @@ export class Mirrorer {
         addHistory({ mirror: mirror.name, status: 'ignorada', reason: 'sem foto depois de 30 min: não foi para o grupo', preview: w.text.slice(0, 120) });
         continue;
       }
-      this.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: w.text, getMedia: null, mediaType: null, source: w.source, photoWait: { created: w.created_at, tries: (w.tries || 0) + 1 } });
+      this.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: w.text, getMedia: null, mediaType: null, source: w.source, force: !!w.force, photoWait: { created: w.created_at, tries: (w.tries || 0) + 1 } });
     }
   }
 
   retryWaiting() {
     const cfg = getConfig();
     mdb.prepare('DELETE FROM mirror_waiting WHERE created_at < ?').run(Date.now() - 12 * 3600000);
-    for (const w of mdb.prepare("SELECT * FROM mirror_waiting WHERE COALESCE(kind, 'link') = 'link' ORDER BY created_at").all()) {
+    // Várias liberadas juntas (você resolveu os links travados): a da fonte prioritária vai primeiro
+    for (const w of byPriority(mdb.prepare("SELECT * FROM mirror_waiting WHERE COALESCE(kind, 'link') = 'link' ORDER BY created_at").all(), cfg)) {
       const locked = extractUrls(w.text).filter((u) => LOCKED_HOST.test(u.url) && !isCouponLink(w.text, u));
       if (locked.some((u) => !rememberedFinal(u.url))) continue; // ainda falta resolver algum
       const mirror = cfg.mirrors.find((x) => String(x.id) === String(w.mirror_id) && x.enabled);
@@ -249,7 +259,12 @@ export class Mirrorer {
   }
 
   async onGroupMessage({ source, text, getMedia, mediaType, imageHash, fromPreview }) {
-    const cfg = getConfig();
+    let cfg = getConfig();
+    // Primeira vez: o Desconto em Games vira a fonte prioritária (dá para trocar em Ofertas Duplicadas)
+    if (cfg.duplicates?.prioritySources === undefined && /desconto em games/i.test(this.groupName(source) || '')) {
+      saveConfig({ ...cfg, duplicates: { ...(cfg.duplicates || {}), prioritySources: [source] } });
+      cfg = getConfig();
+    }
     const mirrors = cfg.mirrors.filter((m) => m.enabled && m.sources.includes(source) && m.targets.length);
     for (const mirror of mirrors) {
       const m = { ...DEFAULT_MIRROR, ...mirror };
@@ -294,7 +309,7 @@ export class Mirrorer {
     this.queue = this.queue.then(() => this.process(item)).catch((e) => console.error('[mirror]', e));
   }
 
-  async process({ m, text, getMedia, mediaType, imageHash, source, photoWait }) {
+  async process({ m, text, getMedia, mediaType, imageHash, source, photoWait, force, disputeId }) {
     const cfg = getConfig();
     // Tira a divulgação do grupo de origem (marque-nos nas redes, siga, entre no grupo, assinatura repetida)
     try { text = (await import('./promo.js')).stripPromo(text, source); } catch { /* segue */ }
@@ -313,9 +328,29 @@ export class Mirrorer {
       built = { ok: false, reason: `erro: ${e.message}` };
     }
     if (!built.ok) {
+      if (disputeId) mdb.prepare('UPDATE disputes SET note = ? WHERE id = ?').run(`não saiu: ${built.reason}`, disputeId);
       addHistory({ mirror: m.name, status: built.waiting ? 'aguardando' : 'ignorada', reason: built.reason, preview });
       if (built.waiting) mdb.prepare('INSERT INTO mirror_waiting (created_at, mirror_id, source, text) VALUES (?, ?, ?, ?)').run(Date.now(), String(m.id), source || '', text);
       return;
+    }
+
+    // Mesmo produto já foi para o grupo (de qualquer fonte, inclusive da prioritária): não sai sozinho.
+    // Vai para Ofertas Duplicadas, onde você manda pra fila ou descarta. Sem decisão, expira.
+    const dcfg = dupesConfig(cfg);
+    if (dcfg.enabled && !force && !cupomKind) {
+      const targets = expandTargets(m.targets);
+      const matches = targets.flatMap((t) => findSent(t, built.productKeys, built.title, cfg).map((x) => ({
+        target: t, at: x.at, via: x.via, source: x.source, source_name: x.source_name, preview: x.preview, price: x.price, matchedBy: x.matchedBy, product_key: x.product_key,
+      })));
+      if (matches.length) {
+        createDispute({ mirrorId: m.id, source, sourceName: this.groupName(source), text, preview: built.text, title: built.title, price: built.price,
+          productKeys: built.productKeys, matches, targets });
+        const first = matches[0];
+        const hora = new Date(first.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+        addHistory({ mirror: m.name, status: 'duplicada', reason: `mesmo produto já publicado às ${hora}${first.source_name ? ` (veio de ${first.source_name})` : ''}: esperando sua decisão em Ofertas Duplicadas`, preview });
+        alert('duplicada', `Tem oferta duplicada esperando sua decisão (${pendingDisputes()} no total). Abra o painel → Ofertas Duplicadas.`).catch(() => {});
+        return;
+      }
     }
 
     let media = null;
@@ -383,7 +418,7 @@ export class Mirrorer {
     // Sem foto não vai para o grupo: espera a foto chegar (até 30 min) e tenta de novo
     if (!media && !couponPost && m.media !== 'text' && cfg.requirePhoto !== false && built.links?.length) {
       const created = photoWait?.created || Date.now();
-      mdb.prepare("INSERT INTO mirror_waiting (created_at, mirror_id, source, text, kind, tries) VALUES (?, ?, ?, ?, 'foto', ?)").run(created, String(m.id), source || '', text, photoWait?.tries || 0);
+      mdb.prepare("INSERT INTO mirror_waiting (created_at, mirror_id, source, text, kind, tries, force) VALUES (?, ?, ?, ?, 'foto', ?, ?)").run(created, String(m.id), source || '', text, photoWait?.tries || 0, force ? 1 : 0);
       if (!photoWait) addHistory({ mirror: m.name, status: 'aguardando', reason: 'sem foto ainda: espera até 30 min e sai assim que a foto chegar', preview });
       return;
     }
@@ -413,6 +448,10 @@ export class Mirrorer {
         if (titleSeenKey.length >= 12) markSeen(`t|${target}|${titleSeenKey}`);
         if (imageHash) markSeen(`i|${target}|${imageHash}`);
         sentTo.push(target);
+        try {
+          recordSent({ target, productKeys: built.productKeys, title: built.title, via: force ? 'duplicada liberada' : 'espelhamento', source,
+            sourceName: this.groupName(source), preview: built.text, price: built.price });
+        } catch (e) { console.error('[duplicadas] não anotou o envio:', e.message); }
       } catch (e) {
         addHistory({ mirror: m.name, status: 'erro', reason: `falha ao enviar: ${e.message}`, preview, target });
       }
@@ -429,6 +468,7 @@ export class Mirrorer {
         }
       } catch { /* só marcação */ }
       addHistory({ mirror: m.name, status: 'enviada', preview: built.text.slice(0, 200), links: built.links, targets: sentTo });
+      if (disputeId) mdb.prepare('UPDATE disputes SET note = ? WHERE id = ?').run('enviada para o grupo', disputeId);
     }
   }
 }
