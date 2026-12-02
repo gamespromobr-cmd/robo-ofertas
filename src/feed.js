@@ -339,15 +339,10 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
       ON CONFLICT(store, code) DO UPDATE SET created_at=excluded.created_at, active=1`).run(Date.now(), coupon.store, coupon.code, coupon.description, sourceName,
       coupon.discount, coupon.maxDiscount, coupon.minValue);
   }
-  // Cupom que veio dentro da oferta também alimenta a lista de cupons; "esgotado" desativa
+  // O cupom que vem dentro da oferta fica só com aquela oferta (pode não valer para outros produtos da loja).
+  // Se o grupo avisar que esgotou, ele sai da lista de cupons.
   try {
     const po = parseOfferText(text);
-    if (po?.store && po.coupon) {
-      for (const code of po.coupon.split(' ou ')) {
-        db.prepare(`INSERT INTO coupons (created_at, store, code, description, source, source_name) VALUES (?, ?, ?, ?, 'grupo', ?)
-          ON CONFLICT(store, code) DO UPDATE SET created_at=excluded.created_at, active=1`).run(Date.now(), po.store, code.toUpperCase(), `Visto na oferta: ${(po.title || '').slice(0, 80)}`, sourceName);
-      }
-    }
     if (po?.couponSoldOut) for (const code of po.couponSoldOut.split(' ou ')) db.prepare('UPDATE coupons SET active = 0 WHERE code = ?').run(code.toUpperCase());
   } catch { /* segue */ }
   // Campanha / notícia (páginas de ofertas, categorias, cupons): vira UM card no Feed com arte própria
