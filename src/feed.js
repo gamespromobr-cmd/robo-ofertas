@@ -580,14 +580,19 @@ export async function shopeeAutoMatch(limit = 8) {
   let n = 0;
   for (const o of rows) {
     shopeeTried.add(o.id);
+    // O preço do post costuma ser o preço COM cupom: o anúncio na Shopee aparece até ~45% mais caro
+    const title = o.title.split(' — ')[0].trim();
+    if (!o.price || /resgate|cupo/i.test(title)) continue;
     let nodes = [];
-    try { nodes = await searchShopee(cred, o.title.slice(0, 80), { limit: 20, sortType: 1 }); } catch (e) { console.error('[shopee auto]', e.message); continue; }
+    try { nodes = await searchShopee(cred, title.slice(0, 80), { limit: 30, sortType: 1 }); } catch (e) { console.error('[shopee auto]', e.message); continue; }
     let best = null;
     let score = 0;
+    let gap = Infinity;
     for (const nd of nodes) {
-      const sim = titleSimilarity(o.title, nd.title);
-      const priceOk = o.price && nd.price ? Math.abs(nd.price - o.price) / o.price <= 0.05 : sim >= 0.9;
-      if (priceOk && sim >= 0.7 && sim > score) { score = sim; best = nd; }
+      const sim = titleSimilarity(title, nd.title);
+      if (sim < 0.85 || !nd.price || nd.price < o.price * 0.95 || nd.price > o.price * 1.45) continue;
+      const g = Math.abs(nd.price - o.price);
+      if (sim > score + 0.05 || (sim >= score - 0.05 && g < gap)) { best = nd; score = Math.max(score, sim); gap = g; }
     }
     if (!best?.url) {
       const top = nodes.map((nd) => [nd.title, nd.price, titleSimilarity(o.title, nd.title)]).sort((x, y) => y[2] - x[2])[0];
