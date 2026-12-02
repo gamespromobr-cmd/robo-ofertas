@@ -36,7 +36,7 @@ const wa = new WhatsApp({
     await mirrorer.onGroupMessage(m);
   },
 });
-mirrorer = new Mirrorer({ sendToGroup: (jid, payload) => wa.sendToGroup(jid, payload) });
+mirrorer = new Mirrorer({ sendToGroup: (jid, payload) => wa.sendToGroup(jid, payload), groupName: (jid) => wa.groups.get(jid)?.subject || null });
 
 setAlertSender(wa);
 recategorizeOld();
@@ -67,7 +67,7 @@ if (!getConfig().migrations?.groupPhotosReset) {
   saveConfig({ ...getConfig(), migrations: { ...(getConfig().migrations || {}), groupPhotosReset: true } });
 }
 console.log('[feed] ofertas com link protegido resolvidas por outra fonte:', crossMatchAll());
-const app = createServer({ wa });
+const app = createServer({ wa, mirrorer });
 app.listen(PORT, HOST, () => console.log(`[painel] ouvindo em http://${HOST}:${PORT}${process.env.BASE_PATH || ''}/`));
 
 wa.start().catch((e) => console.error('[wa] falha ao iniciar:', e));

@@ -33,7 +33,10 @@ const DEFAULT_CONFIG = {
     social: { instagram: 'https://www.instagram.com/gamespromobr/', facebook: '', whatsapp: 'https://www.gamespromo.com.br/grupos/', telegram: '', youtube: '', x: '', twitch: '' },
   },
   // Alertas no WhatsApp (sessão do ML expirada, número desconectado, falhas na fila)
-  alerts: { phone: '', mlSession: true, waDisconnected: true, queueFailures: true },
+  alerts: { phone: '', mlSession: true, waDisconnected: true, queueFailures: true, duplicates: true },
+  // Ofertas duplicadas: a primeira que chega sai; as outras esperam a sua decisão (expiram depois de X horas)
+  // prioritySources fica sem valor até ser escolhida (o robô marca o Desconto em Games na primeira vez)
+  duplicates: { enabled: true, hours: 12 },
   // Publicação no site (WordPress)
   wordpress: { enabled: false, url: 'https://www.gamespromo.com.br', user: '', appPassword: '', status: 'publish', metaMap: '{}', auto: false },
   // Espelhamentos

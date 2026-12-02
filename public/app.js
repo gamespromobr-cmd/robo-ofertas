@@ -12,6 +12,7 @@ const NAV = [
   ['divulgador', '⚡', 'Divulgador Automático'],
   ['espelhamento', '⇄', 'Espelhamento'],
   ['fila', '☰', 'Fila de Envios'],
+  ['duplicadas', '⚖', 'Ofertas Duplicadas'],
   ['§', 'Configurações'],
   ['whatsapp', '◉', 'WhatsApp e Grupos'],
   ['lojas', '🏷', 'Programas de Afiliado'],
@@ -68,11 +69,12 @@ async function refreshState() {
   $('#wa-chip').innerHTML = (w.status === 'conectado' ? '🟢 ' : w.status.includes('QR') ? '🟡 ' : '🔴 ') + esc(w.status === 'conectado' ? (w.me?.id || '').split('@')[0] : w.status);
   const pend = S.state.queue?.pendente || 0;
   document.querySelectorAll('nav a[data-p="fila"] .badge').forEach((b) => (b.textContent = pend || ''));
+  document.querySelectorAll('nav a[data-p="duplicadas"] .badge').forEach((b) => (b.textContent = S.state.disputes || ''));
 }
 
 function renderNav() {
   $('#nav').innerHTML = NAV.map((n) => n[0] === '§' ? `<div class="sec">${n[1]}</div>`
-    : `<a href="#${n[0]}" data-p="${n[0]}" class="${n[0] === page ? 'on' : ''}"><span class="ic">${n[1]}</span>${n[2]}${n[0] === 'fila' ? '<span class="badge"></span>' : ''}</a>`).join('');
+    : `<a href="#${n[0]}" data-p="${n[0]}" class="${n[0] === page ? 'on' : ''}"><span class="ic">${n[1]}</span>${n[2]}${n[0] === 'fila' || n[0] === 'duplicadas' ? '<span class="badge"></span>' : ''}</a>`).join('');
 }
 // "Mandar pro robô": o favorito do navegador volta para cá com #link=<endereço da página da loja>
 async function takeLinkFromHash() {
@@ -773,6 +775,59 @@ async function cancelQ(id) { await api('queue/cancel', { ids: [id] }); render();
 async function cancelAll() { if (!confirm('Cancelar todos os envios pendentes?')) return; await api('queue/cancel', { all: true }); render(); }
 async function retryQ(id) { await api('queue/retry/' + id, {}); render(); }
 
+// ---------- Ofertas Duplicadas ----------
+// A primeira que chega sai; a que chega depois (de qualquer fonte, até da prioritária) espera aqui a sua decisão.
+let dupTab = 'pendente';
+const VIA = { espelhamento: 'espelhamento', manual: 'publicada à mão', fila: 'fila', 'duplicada liberada': 'duplicada liberada' };
+const viaName = (v) => VIA[v] || (String(v || '').startsWith('auto') ? 'Divulgador' : v || '—');
+const hm = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+// Texto do post do WhatsApp (*negrito*, ~riscado~) para HTML simples
+const waHtml = (t) => esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/~([^~\n]+)~/g, '<s>$1</s>').replace(/```([^`]+)```/g, '<code>$1</code>').replace(/\n/g, '<br>');
+async function pDuplicadas() {
+  const rows = await api('disputes?status=' + dupTab);
+  const dc = { enabled: true, hours: 12, prioritySources: [], ...(S.cfg.duplicates || {}) };
+  const sources = [...new Set((S.cfg.mirrors || []).filter((m) => m.enabled).flatMap((m) => m.sources))];
+  const prio = new Set(dc.prioritySources || []);
+  const tabs = [['pendente', 'Esperando decisão'], ['enviada', 'Mandadas pra fila'], ['descartada', 'Descartadas'], ['expirada', 'Expiradas']];
+  const cfgCard = `<div class="card"><h2>Como funciona</h2>
+    <p class="muted">A <b>primeira</b> oferta de um produto que chega sai para o grupo, venha de onde vier. Se o mesmo produto chegar de novo (de outro grupo, ou do mesmo grupo com outro cupom), ela <b>não sai sozinha</b>: fica aqui para você mandar pra fila ou descartar. Se você não decidir, ela expira depois do prazo abaixo. Publicar à mão no Feed continua saindo sempre.</p>
+    <label class="inline"><input type="checkbox" id="dup-on" ${dc.enabled !== false ? 'checked' : ''}> Segurar as duplicadas aqui</label>
+    <div class="row"><div><label>Mesmo produto conta como duplicado por (horas)</label><input type="number" min="1" max="72" id="dup-hours" value="${Number(dc.hours) || 12}"></div></div>
+    <label>Fonte prioritária</label>
+    <p class="muted">Quando várias ofertas saem juntas (por exemplo, você resolveu os links travados e todas foram liberadas ao mesmo tempo), a da fonte prioritária vai primeiro. Aqui ela aparece marcada com ★.</p>
+    ${sources.map((j) => `<label class="inline"><input type="checkbox" class="dup-prio" value="${esc(j)}" ${prio.has(j) ? 'checked' : ''}> ${esc(groupName(j))}</label>`).join('') || '<p class="muted">Nenhum espelhamento ligado.</p>'}
+    <div class="btns"><button class="btn sec" onclick="saveDupCfg()">Salvar</button></div></div>`;
+  const list = rows.length ? rows.map((d) => {
+    const before = d.matches[0] || {};
+    const diff = d.price && before.price ? d.price - before.price : null;
+    const diffTxt = diff == null || Math.abs(diff) < 0.01 ? '' : diff < 0 ? `<span class="tag ok">${brl(-diff)} mais barata</span>` : `<span class="tag bad">${brl(diff)} mais cara</span>`;
+    const left = d.matches.map((x) => `<div style="margin-bottom:10px"><div class="muted">${dt(x.at)} · ${esc(x.source_name || viaName(x.via))} · ${esc(viaName(x.via))}${x.matchedBy === 'título' ? ' · mesmo título' : ''}${d.targets.length > 1 ? ` · ${esc(groupName(x.target))}` : ''}</div>
+      <div style="font-size:12.5px;max-height:190px;overflow:auto;background:var(--card2);border-radius:9px;padding:8px">${waHtml(x.preview || '')}</div>${x.price ? `<div class="muted">Preço: ${brl(x.price)}</div>` : ''}</div>`).join('');
+    const exp = d.status === 'pendente' ? ` · expira às ${hm(d.expires_at)}` : d.decided_at ? ` · ${d.status} ${dt(d.decided_at)}` : '';
+    return `<div class="card" style="border-color:${diff != null && diff < -0.01 ? 'var(--ok)' : 'var(--line)'}">
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">${d.image_url ? `<img src="${esc(d.image_url)}" style="width:56px;height:56px;object-fit:contain;border-radius:8px;background:#fff">` : ''}
+        <div><b>${esc(d.title || 'Oferta')}</b><div class="muted">chegou ${ago(d.created_at)}${exp}${d.note ? ` · ${esc(d.note)}` : ''}</div></div></div>
+      <div class="row" style="grid-template-columns:1fr 1fr;align-items:start">
+        <div><h3 style="margin-top:0">✅ Já publicado</h3>${left}</div>
+        <div><h3 style="margin-top:0">⚠️ Duplicada ${d.priority ? '<span class="tag info">★ fonte prioritária</span>' : ''} ${diffTxt}</h3>
+          <div class="muted">${dt(d.created_at)} · ${esc(d.source_name || 'fonte desconhecida')}</div>
+          <div style="font-size:12.5px;max-height:190px;overflow:auto;background:var(--card2);border-radius:9px;padding:8px">${waHtml(d.preview || '')}</div>${d.price ? `<div class="muted">Preço: ${brl(d.price)}</div>` : ''}</div></div>
+      ${d.status === 'pendente' ? `<div class="btns"><button class="btn" onclick="dupSend(${d.id})">Mandar pra fila</button><button class="btn ghost" onclick="dupDiscard(${d.id})">Descartar</button></div>` : ''}</div>`;
+  }).join('') : '<div class="card"><p class="muted">Nada aqui.</p></div>';
+  return `<div class="tabs">${tabs.map(([k, l]) => `<button class="${dupTab === k ? 'on' : ''}" onclick="dupTab='${k}';render()">${l}</button>`).join('')}</div>
+    ${dupTab === 'pendente' && rows.length > 1 ? '<div class="btns" style="margin:0 0 12px"><button class="btn danger sm" onclick="dupDiscardAll()">Descartar todas</button></div>' : ''}
+    ${list}${cfgCard}`;
+}
+async function saveDupCfg() {
+  await guard(async () => {
+    S.cfg = await api('disputes/config', { enabled: $('#dup-on').checked, hours: Number($('#dup-hours').value), prioritySources: [...document.querySelectorAll('.dup-prio:checked')].map((x) => x.value) });
+    toast('Salvo ✔'); render();
+  });
+}
+async function dupSend(id) { await guard(async () => { await api(`disputes/${id}/send`, {}); toast('Indo para o grupo ✔'); await refreshState(); render(); }); }
+async function dupDiscard(id) { await guard(async () => { await api('disputes/discard', { ids: [id] }); await refreshState(); render(); }); }
+async function dupDiscardAll() { if (!confirm('Descartar todas as duplicadas que estão esperando?')) return; await guard(async () => { await api('disputes/discard', { all: true }); await refreshState(); render(); }); }
+
 // ---------- WhatsApp e Grupos ----------
 function pWhatsapp() {
   const w = S.state.wa;
@@ -1041,6 +1096,7 @@ function pConfig() {
     prefs: `<div class="card"><h2>Alertas no WhatsApp</h2><label>Seu número pessoal (com DDI e DDD)</label><input type="text" id="al-phone" value="${esc(al.phone)}" placeholder="5562999999999">
       <label class="inline"><input type="checkbox" id="al-ml" ${al.mlSession !== false ? 'checked' : ''}> Sessão do Mercado Livre expirou</label>
       <label class="inline"><input type="checkbox" id="al-q" ${al.queueFailures !== false ? 'checked' : ''}> Envio falhou 3 vezes</label>
+      <label class="inline"><input type="checkbox" id="al-dup" ${al.duplicates !== false ? 'checked' : ''}> Oferta duplicada esperando decisão</label>
       <p class="muted">No máximo um alerta de cada tipo a cada 6 horas. Se o próprio número do robô desconectar, o alerta não tem como sair; nesse caso o aviso aparece no painel.</p></div>
       <div class="card"><h2>Ritmo de envio</h2><div class="row"><div><label>Espera mínima entre mensagens (s)</label><input type="number" id="s-min" value="${s.minDelaySec}"></div><div><label>Espera máxima (s)</label><input type="number" id="s-max" value="${s.maxDelaySec}"></div></div></div>`,
     seguranca: `<div class="card"><h2>Senha do painel</h2><label>Senha atual</label><input type="password" id="pw-cur" autocomplete="current-password"><label>Senha nova (mín. 10 caracteres)</label><input type="password" id="pw-new" autocomplete="new-password">
@@ -1059,7 +1115,7 @@ async function saveConfigTab() {
   if (cfgTab === 'wordpress') S.cfg.wordpress = { enabled: $('#w-on').checked, url: val('#w-url'), user: val('#w-user'), appPassword: val('#w-pass'), status: val('#w-status'), metaMap: $('#w-meta').value, auto: $('#w-auto').checked };
     const sd = S.cfg.siteDaily || {};
     S.cfg.siteDaily = { ...sd, enabled: $('#sd-on').checked, slots: ($('#sd-slots').value.match(/\d{1,2}/g) || ['12', '19']).map(Number).filter((h) => h >= 0 && h < 24), minDiscount: Number($('#sd-disc').value) || 0, perStore: { amazon: Number($('#sd-amazon').value) || 0, mercadolivre: Number($('#sd-mercadolivre').value) || 0, shopee: Number($('#sd-shopee').value) || 0 } };
-  if (cfgTab === 'prefs') { S.cfg.alerts = { phone: val('#al-phone'), mlSession: $('#al-ml').checked, queueFailures: $('#al-q').checked }; Object.assign(S.cfg.sending, { minDelaySec: Number(val('#s-min')), maxDelaySec: Number(val('#s-max')) }); }
+  if (cfgTab === 'prefs') { S.cfg.alerts = { phone: val('#al-phone'), mlSession: $('#al-ml').checked, queueFailures: $('#al-q').checked, duplicates: $('#al-dup').checked }; Object.assign(S.cfg.sending, { minDelaySec: Number(val('#s-min')), maxDelaySec: Number(val('#s-max')) }); }
   await saveCfg();
 }
 async function changePw() { await guard(async () => { await api('security/password', { current: $('#pw-cur').value, next: $('#pw-new').value }); toast('Senha trocada. Entre de novo.'); setTimeout(() => location.reload(), 1500); }); }
@@ -1100,7 +1156,7 @@ async function convert() {
 }
 
 // ---------- Roteador ----------
-const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
+const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, fila: pFila, duplicadas: pDuplicadas, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
 async function render() {
   const fn = PAGES[page] || pInicio;
   const nav = NAV.find((n) => n[0] === page) || (page === 'shopee' ? [0, 0, 'Feed de Ofertas · Shopee'] : NAV[0]);
