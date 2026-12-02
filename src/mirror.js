@@ -92,9 +92,13 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
           finalLink = `${cfg.profile.offerPageBase.replace(/\/$/, '')}/o/${id}`;
         }
         replacement = finalLink;
-        converted++;
-        productKeys.push(r.productKey);
-        links.push({ store: r.store, from: u.url, to: finalLink, final: r.finalUrl });
+        // Link de "Resgate aqui o cupom 👉" é convertido (vira seu), mas não é produto: não entra na colagem,
+        // nem no "a partir de", nem no controle de produto repetido
+        if (!isCouponLink(text, u)) {
+          converted++;
+          productKeys.push(r.productKey);
+          links.push({ store: r.store, from: u.url, to: finalLink, final: r.finalUrl });
+        }
       } else if (r.store && r.skipped) {
         // Loja desligada (ex.: AliExpress) num post com outras lojas: só essa parte sai; se for a única, o post não vai
         replacement = OFF;
@@ -150,8 +154,9 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
 
 // Menor preço de um post com várias ofertas (ignora o valor da parcela "12x de R$ ...")
 export function minPriceInText(t) {
-  const vals = [...String(t || '').matchAll(/(\d{1,2}\s*x\s*(?:de\s*)?)?R\$\s?([\d.]+(?:,\d{2})?)/gi)]
-    .filter((m) => !m[1]).map((m) => Number(m[2].replace(/\./g, '').replace(',', '.'))).filter((v) => v > 0);
+  const vals = [...String(t || '').matchAll(/(\d{1,2}\s*x\s*(?:de\s*)?)?R\$\s?([\d.]+(?:,\d{2})?)(\s*(?:de\s*)?off)?/gi)]
+    // "12x de R$ ..." e "cupom de R$ 40 OFF" não são preço
+    .filter((m) => !m[1] && !m[3]).map((m) => Number(m[2].replace(/\./g, '').replace(',', '.'))).filter((v) => v > 0);
   return vals.length ? Math.min(...vals) : 0;
 }
 
@@ -383,10 +388,16 @@ export class Mirrorer {
       return;
     }
 
+    const titleSeenKey = couponPost ? '' : String(built.title || '').toLowerCase().replace(/\([^)]*\)\s*$/, '').normalize('NFD').replace(/[^a-z0-9]/g, '').slice(0, 80);
     const sentTo = [];
     for (const target of expandTargets(m.targets)) {
       if (m.noRepeatProduct && built.productKeys.length && built.productKeys.every((k) => wasSeen(`p|${target}|${k}`))) {
         addHistory({ mirror: m.name, status: 'ignorada', reason: `produto já enviado nas últimas 24h`, preview, target });
+        continue;
+      }
+      // Mesma oferta vinda de dois grupos de origem (título igual) em até 6h: sai uma vez só
+      if (m.noRepeatProduct && titleSeenKey.length >= 12 && wasSeen(`t|${target}|${titleSeenKey}`, 6 * 3600000)) {
+        addHistory({ mirror: m.name, status: 'ignorada', reason: 'mesma oferta (mesmo título) já enviada nas últimas 6h', preview, target });
         continue;
       }
       if (m.noRepeatPhoto && imageHash && wasSeen(`i|${target}|${imageHash}`)) {
@@ -399,6 +410,7 @@ export class Mirrorer {
       try {
         await this.sendToGroup(target, payload);
         built.productKeys.forEach((k) => markSeen(`p|${target}|${k}`));
+        if (titleSeenKey.length >= 12) markSeen(`t|${target}|${titleSeenKey}`);
         if (imageHash) markSeen(`i|${target}|${imageHash}`);
         sentTo.push(target);
       } catch (e) {
