@@ -162,7 +162,12 @@ export class PhotoRunner {
       try { await (await import('./mllist.js')).fillMlPhotosFromList(10); } catch (e) { console.error('[fotos lista]', e.message); }
       return fillMlPhotos().catch((e) => console.error('[fotos]', e.message));
     };
-    setTimeout(() => { retryMlPhotos(); run(); }, 30000);
+    setTimeout(() => {
+      retryMlPhotos();
+      // Shopee: novas tentativas de foto para as que ficaram sem (agora a foto vem da API)
+      try { db.prepare("UPDATE offers SET srv_photo_tries = 0 WHERE store = 'shopee' AND image_url IS NULL").run(); } catch { /* segue */ }
+      run();
+    }, 30000);
     setInterval(run, 2 * 60000).unref();
     setInterval(retryMlPhotos, 3 * 3600000).unref();
   }

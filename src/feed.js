@@ -589,7 +589,12 @@ export async function shopeeAutoMatch(limit = 8) {
       const priceOk = o.price && nd.price ? Math.abs(nd.price - o.price) / o.price <= 0.05 : sim >= 0.9;
       if (priceOk && sim >= 0.7 && sim > score) { score = sim; best = nd; }
     }
-    if (!best?.url) continue;
+    if (!best?.url) {
+      const top = nodes.map((nd) => [nd.title, nd.price, titleSimilarity(o.title, nd.title)]).sort((x, y) => y[2] - x[2])[0];
+      logEvent('shopee', 'não achei o mesmo produto pela API', { offer: o.id, title: o.title, price: o.price, melhor: top ? { title: top[0], price: top[1], sim: Math.round(top[2] * 100) } : null });
+      continue;
+    }
+    logEvent('shopee', 'link travado resolvido pela API (nome + preço)', { offer: o.id, title: o.title, achado: best.title, sim: Math.round(score * 100) });
     db.prepare(`UPDATE offers SET product_url=?, product_key=?, status='ok', image_url=COALESCE(image_url, ?), affiliate_url=NULL, resolve_note=?, updated_at=?
         WHERE id=? AND status='sem_link'`).run(best.url, best.productKey, best.image, `achado na Shopee pelo nome e preço (${Math.round(score * 100)}% parecido)`, Date.now(), o.id);
     try {

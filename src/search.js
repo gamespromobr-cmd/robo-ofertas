@@ -76,12 +76,14 @@ export async function searchShopee(cred, keyword, { limit = 10, sortType = 1, pa
 export async function shopeeItem(cred, url) {
   if (!cred?.appId || !cred?.secret || !url) return null;
   let full = url;
-  if (!/-i\.\d+\.\d+|\/product\/\d+\/\d+/.test(full)) {
+  const IDS = /-i\.(\d+)\.(\d+)|\/product\/(\d+)\/(\d+)|\/(\d{5,})\/(\d{5,})(?:[/?#]|$)/;
+  if (!IDS.test(full)) {
     try { full = await (await import('./links.js')).expandUrl(url); } catch { return null; }
   }
-  const m = full.match(/-i\.(\d+)\.(\d+)/) || full.match(/\/product\/(\d+)\/(\d+)/);
-  if (!m) return null;
-  const data = await shopeeGraphql(cred, `{ productOfferV2(shopId: ${m[1]}, itemId: ${m[2]}, limit: 1) {
+  const g = full.match(IDS);
+  if (!g) return null;
+  const [shopId, itemId] = g.slice(1).filter(Boolean);
+  const data = await shopeeGraphql(cred, `{ productOfferV2(shopId: ${shopId}, itemId: ${itemId}, limit: 1) {
     nodes { itemId productName price priceMin imageUrl productLink offerLink } } }`);
   const n = data?.productOfferV2?.nodes?.[0];
   return n ? { title: n.productName, price: Number(n.priceMin || n.price) || null, image: n.imageUrl, url: n.productLink || full, affiliateUrl: n.offerLink } : null;
