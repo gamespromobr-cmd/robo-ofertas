@@ -118,13 +118,13 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
     // clicar em "Resolver todos" e publicar junto (com a colagem das fotos).
     if (splitMultiOffer(text) && !m.dropFailed) return { ok: false, waiting: true, reason: 'tem link travado: fica aguardando. Assim que você resolver os links no Feed (🔓), sai sozinho no formato original' };
     if (!converted && !m.dropFailed) return { ok: false, waiting: true, reason: 'link travado: fica aguardando. Assim que você resolver no Feed (🔓), sai sozinho no formato original' };
-    if (splitMultiOffer(text)) {
+    if (splitMultiOffer(text) && !couponPost) {
       out = out.split(/\n[ \t]*\n/).filter((b) => !(b.includes(FAIL) && !/https?:\/\//.test(b.replaceAll(FAIL, '')))).join('\n\n');
     }
     out = out.split('\n').filter((l) => !(l.includes(FAIL) && !/https?:\/\//.test(l) && l.replaceAll(FAIL, '').replace(/[👉➡️🔗:\s-]/gu, '').length < 3)).join('\n').replaceAll(FAIL, '');
   }
 
-  if (m.onlyStoreLinks && converted === 0) return { ok: false, reason: 'sem link das lojas escolhidas' };
+  if (m.onlyStoreLinks && converted === 0 && !couponPost) return { ok: false, reason: 'sem link das lojas escolhidas' };
 
   out = handleMentions(out, m.mentions, cfg.profile.instagram);
   out = applyReplacements(out, m.replacements);
