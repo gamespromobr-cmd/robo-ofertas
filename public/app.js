@@ -724,6 +724,7 @@ function mirrorEditor() {
    <div class="row"><div><label>Nome</label><input type="text" id="mi-name" value="${esc(m.name)}"></div><div><label>&nbsp;</label><label class="inline"><input type="checkbox" id="mi-on" ${m.enabled ? 'checked' : ''}> Ligado</label></div></div>
    <h3>1. De onde vêm</h3>${groupPicker('mi-src', m.sources)}
    <label>Esperar entre ofertas da mesma origem (min, 0 = sem espera)</label><input type="number" id="mi-int" value="${m.intervalMin}">
+   <h3>Cupons: de quais grupos publicar</h3><p class="muted">Posts que são só de cupom (cupom novo, lista de cupons, cupom esgotado, campanha com cupom) saem <b>só</b> dos grupos marcados aqui, com a mesma imagem do post original. Dos outros grupos, só as ofertas de produto são espelhadas. O cupom que vem dentro de uma oferta de produto sempre vai junto com ela.</p>${groupPicker('mi-cup', m.couponSources || [])}
    <h3>2. Para onde vão</h3>${groupPicker('mi-dst', m.targets, { onlyAdmin: true })}
    <h3>3. Lojas</h3>${chips('mi-stores', storeOpts().filter(([k]) => S.state.configured.includes(k)), m.stores)}
    <label class="inline"><input type="checkbox" id="mi-only" ${m.onlyStoreLinks ? 'checked' : ''}> Postar só ofertas dessas lojas</label>
@@ -742,7 +743,7 @@ function mirrorEditor() {
    <div class="card"><h2>Testar</h2><p class="muted">Cole uma oferta como chega na origem. Nada é enviado.</p><textarea id="mi-test" style="min-height:120px"></textarea><div class="btns"><button class="btn sec" onclick="testMirror()">Testar</button></div><div id="mi-res"></div></div>`;
 }
 function readMirror() {
-  return { ...editing.m, name: $('#mi-name').value, enabled: $('#mi-on').checked, sources: pickedGroups('mi-src'), targets: pickedGroups('mi-dst'), intervalMin: Number($('#mi-int').value || 0),
+  return { ...editing.m, name: $('#mi-name').value, enabled: $('#mi-on').checked, sources: pickedGroups('mi-src'), couponSources: pickedGroups('mi-cup'), targets: pickedGroups('mi-dst'), intervalMin: Number($('#mi-int').value || 0),
     stores: chipVals('mi-stores'), onlyStoreLinks: $('#mi-only').checked, media: chipVal('mi-media') || 'original', storePhoto: $('#mi-sp').checked, linkPreview: $('#mi-prev').checked, noRepeatProduct: $('#mi-rp').checked, noRepeatPhoto: $('#mi-rf').checked,
     mentions: chipVal('mi-ment') || 'remove', sites: chipVal('mi-sites') || 'remove', window: { enabled: $('#mi-win').checked, from: Number($('#mi-from').value), to: Number($('#mi-to').value) },
     footer: $('#mi-foot').value, blockedWords: $('#mi-block').value, filter: { minPrice: $('#mi-minp').value, maxPrice: $('#mi-maxp').value, minDiscount: $('#mi-mind').value },

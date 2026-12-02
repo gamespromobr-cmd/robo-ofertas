@@ -130,7 +130,8 @@ export function couponPostKind(text) {
   if (productPrice) return null;
   const lines = t.split('\n');
   if (lines.some((l) => /cupo/i.test(l) && SOLD_OUT.test(l)) || /cupo[\s\S]{0,60}(esgotou|acabou|esgotad)/i.test(t)) return 'esgotado';
-  return NEW_COUPON.test(t) ? 'novo' : null;
+  const first = lines.map((l) => l.trim()).find((l) => l.length > 3) || '';
+  return NEW_COUPON.test(t) || /cupo(m|ns)/i.test(first) ? 'novo' : null;
 }
 
 // Para o espelho: tira o cupom esgotado e o bloco "Outros cupons ainda disponíveis 👉 link" (link de cupons de outro grupo)

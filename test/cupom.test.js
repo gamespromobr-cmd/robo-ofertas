@@ -35,3 +35,8 @@ test('reconhece post de cupom novo e aviso de cupom esgotado', async () => {
   assert.equal(couponPostKind('Cupom: 40N0C4RR1NH0 Esgotado ❌❌😢\n\nOutros cupons ainda disponíveis\n👉 https://desconto.games/QhccDyw'), 'esgotado');
   assert.equal(couponPostKind('*Bravely Default (Mercado Livre)*\n👉 https://desconto.games/x\n🏷️ Cupom: CASAELUZ\nR$ 215,99 à vista'), null);
 });
+
+test('lista de cupons é post de cupom', async () => {
+  const { couponPostKind } = await import('../src/parse.js');
+  assert.equal(couponPostKind('Lista de Cupons Mercado Livre em Selecionados - (Mercado Livre)\n\n25% OFF, Limite de R$ 500 OFF: MIMOTOP25\n👉 https://meli.la/a\n\n30% OFF, Limite de R$ 500 OFF: MIMOTOP30\n👉 https://meli.la/b'), 'novo');
+});

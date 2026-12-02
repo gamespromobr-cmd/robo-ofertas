@@ -38,6 +38,7 @@ export const DEFAULT_MIRROR = {
   filter: { minPrice: '', maxPrice: '', minDiscount: '' },
   replacements: [],
   offerPage: [], // lojas que passam pela página de oferta com botão
+  couponSources: [], // grupos de onde os posts de cupom podem sair (os outros: só ofertas de produto)
 };
 
 function nowInWindow(win) {
@@ -272,6 +273,13 @@ export class Mirrorer {
     // Tira a divulgação do grupo de origem (marque-nos nas redes, siga, entre no grupo, assinatura repetida)
     try { text = (await import('./promo.js')).stripPromo(text, source); } catch { /* segue */ }
     const preview = text?.slice(0, 160);
+    // Posts de cupom (cupom novo, lista de cupons, cupom esgotado, campanha com cupom) só saem dos grupos que você escolheu
+    // em "Cupons: de quais grupos publicar"; dos outros, o resto (ofertas de produto) continua saindo normalmente
+    const cupomKind = couponPostKind(text) || (detectCampaign(text)?.coupons?.length ? 'novo' : null);
+    if (cupomKind && !expandTargets(m.couponSources || []).includes(source)) {
+      addHistory({ mirror: m.name, status: 'ignorada', reason: 'post de cupom de um grupo que não está em "Cupons: de quais grupos publicar"', preview });
+      return;
+    }
     let built;
     try {
       built = await buildOffer(text, detectCampaign(text) || couponPostKind(text) ? { ...m, dropFailed: true } : m, cfg);
