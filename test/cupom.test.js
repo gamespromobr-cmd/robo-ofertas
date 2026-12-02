@@ -26,3 +26,12 @@ test('cupom esgotado não vai para o post', () => {
   assert.ok(!/Esgotado|Outros cupons|QhccDyw/.test(out));
   assert.ok(out.includes('prod1'));
 });
+
+test('reconhece post de cupom novo e aviso de cupom esgotado', async () => {
+  const { couponPostKind } = await import('../src/parse.js');
+  assert.equal(couponPostKind('🔥Novo Cupom de Desconto Shopee🔥\n\nR$ 40 OFF em R$ 199\n🏷️ Cupom: 40N0C4RR1NH0\n\nAtive aqui 👉\nhttps://s.shopee.com.br/5fiUevgkda'), 'novo');
+  assert.equal(couponPostKind('Renovados - Esquenta 12.12 na Shopee\n\nCupom digitável ainda disponível :\n🏷️ Cupom: 3SQU3NT41212\nAtive aqui 👉\nhttps://s.shopee.com.br/x'), 'novo');
+  assert.equal(couponPostKind('Novos Cupons no Mercado Livre - Em selecionados🔥\nClique em "Mostrar Mais"\nhttps://meli.la/x'), 'novo');
+  assert.equal(couponPostKind('Cupom: 40N0C4RR1NH0 Esgotado ❌❌😢\n\nOutros cupons ainda disponíveis\n👉 https://desconto.games/QhccDyw'), 'esgotado');
+  assert.equal(couponPostKind('*Bravely Default (Mercado Livre)*\n👉 https://desconto.games/x\n🏷️ Cupom: CASAELUZ\nR$ 215,99 à vista'), null);
+});

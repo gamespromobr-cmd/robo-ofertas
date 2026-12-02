@@ -120,6 +120,19 @@ export function soldOutCoupon(text, code) {
   return i >= 0 && (SOLD_OUT.test(lines[i]) || (lines[i + 1] && SOLD_OUT.test(lines[i + 1]) && lines[i + 1].length < 40));
 }
 
+// Mensagem que é só sobre cupom (sem produto): 'novo' (cupom liberado) ou 'esgotado' (aviso de que acabou)
+const NEW_COUPON = /novos?\s+cupo(m|ns)|cupo(m|ns)\s+(de desconto|liberad|ativ|nov|digit[aá]ve|resgat[aá]ve|dispon)|resgate\s+(aqui\s+)?(todos\s+)?(os\s+)?cupo|ative\s+(o\s+cupom\s+)?aqui/i;
+export function couponPostKind(text) {
+  const t = String(text || '');
+  if (!/cupo/i.test(t)) return null;
+  // Oferta de produto com cupom ("Cupom: X" + preço do produto à vista/no pix/por) não é post de cupom
+  const productPrice = /R\$\s?[\d.,]+\s*(à vista|a vista|no pix|via pix|cada)|\bpor\s*:?\s*R\$|\d{1,2}\s*x\s*(de\s*)?R\$/i.test(t);
+  if (productPrice) return null;
+  const lines = t.split('\n');
+  if (lines.some((l) => /cupo/i.test(l) && SOLD_OUT.test(l)) || /cupo[\s\S]{0,60}(esgotou|acabou|esgotad)/i.test(t)) return 'esgotado';
+  return NEW_COUPON.test(t) ? 'novo' : null;
+}
+
 // Para o espelho: tira o cupom esgotado e o bloco "Outros cupons ainda disponíveis 👉 link" (link de cupons de outro grupo)
 export function dropSoldOutCoupon(text) {
   const lines = String(text || '').split('\n');

@@ -9,7 +9,7 @@ import { convertLink, awinDomains, detectStore, isShortener, amazonAsin } from '
 import { amazonImage, rememberedFinal, linkEvents } from './feed.js';
 import { db as mdb } from './db.js';
 import { renderArt, renderCollage, renderCampaign } from './art.js';
-import { detectCampaign, splitMultiOffer, dropSoldOutCoupon } from './parse.js';
+import { detectCampaign, splitMultiOffer, dropSoldOutCoupon, couponPostKind } from './parse.js';
 import { fetchProductInfo } from './search.js';
 import { publicLink } from './publish.js';
 
@@ -57,11 +57,13 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   const blocked = hasBlockedWord(text, m.blockedWords);
   if (blocked) return { ok: false, reason: `palavra bloqueada: "${blocked}"` };
 
-  const price = passesPriceFilter(text, m.filter);
+  // Post de cupom (novo ou esgotado) vai como veio; filtro de preço não se aplica ("R$ 40 OFF em R$ 199" não é preço)
+  const couponPost = couponPostKind(text);
+  const price = couponPost ? { ok: true } : passesPriceFilter(text, m.filter);
   if (!price.ok) return { ok: false, reason: `filtro de preço: ${price.reason}` };
 
   // Cupom esgotado + "Outros cupons disponíveis 👉 link" saem do post
-  text = dropSoldOutCoupon(text);
+  if (!couponPost) text = dropSoldOutCoupon(text);
   const awinMap = m.stores.includes('awin') ? await awinDomains(cfg.credentials.awin) : new Map();
   const urls = extractUrls(text);
   let out = text;
@@ -272,7 +274,7 @@ export class Mirrorer {
     const preview = text?.slice(0, 160);
     let built;
     try {
-      built = await buildOffer(text, detectCampaign(text) ? { ...m, dropFailed: true } : m, cfg);
+      built = await buildOffer(text, detectCampaign(text) || couponPostKind(text) ? { ...m, dropFailed: true } : m, cfg);
     } catch (e) {
       built = { ok: false, reason: `erro: ${e.message}` };
     }
@@ -286,7 +288,11 @@ export class Mirrorer {
     const imgCfg = cfg.images || {};
     // Foto/arte do grupo de origem: por padrão NÃO repassa (tem a faixa, o QR e o link de grupo deles).
     // Vídeo continua indo. Para repassar a foto deles: Templates → Foto do grupo → Usar.
-    const useGroupImage = imgCfg.groupPhoto === 'usar';
+    // Post de cupom ou campanha: a imagem do grupo é o print do cupom ou a arte da loja (Shopee 12.12, "R$ 40 OFF"...):
+    // vai a mesma imagem (desligue em Templates → Imagem do cupom → Não usar)
+    const couponPost = couponPostKind(text);
+    const isCampOrCoupon = !!(couponPost || detectCampaign(text));
+    const useGroupImage = imgCfg.groupPhoto === 'usar' || (isCampOrCoupon && imgCfg.couponGroupPhoto !== 'nao' && mediaType === 'image');
     if (m.media !== 'text' && getMedia && mediaType && (mediaType === 'video' || useGroupImage)) {
       try {
         media = { type: mediaType, buffer: await getMedia() };
@@ -295,12 +301,19 @@ export class Mirrorer {
       }
     }
     // Campanha / notícia: arte própria (título, loja, cupons) no lugar da arte do outro grupo
-    const camp = !media && m.media !== 'text' ? detectCampaign(text) : null;
+    let camp = !media && m.media !== 'text' ? detectCampaign(text) : null;
+    if (!camp && !media && couponPost && m.media !== 'text') {
+      // Post de cupom sem imagem: arte própria com o código
+      const codes = [...text.matchAll(/cupom\s*:?\s*\*?`*([A-Z0-9][A-Z0-9_-]{3,24})/gi)].map((x) => x[1]).filter((c) => /[A-Z]/.test(c));
+      const first = text.split('\n').map((l) => l.replace(/[*_~`]/g, '').trim()).find((l) => l.length > 3) || 'Cupom';
+      camp = { title: first.replace(/[^\p{L}\p{N}\s$%,.!-]/gu, '').trim().slice(0, 100), store: built.links?.[0]?.store, coupons: [...new Set(codes)],
+        highlights: couponPost === 'esgotado' ? ['Cupom esgotado'] : (text.match(/R\$\s?\d+\s*OFF[^\n]*/i) || []).slice(0, 1) };
+    }
     if (camp) {
       try { media = { type: 'image', buffer: await renderCampaign({ ...camp, store: camp.store || built.links?.[0]?.store }) }; } catch { /* segue sem */ }
     }
     // Sem a foto do grupo: foto da loja (Amazon pelo código do produto, ML pela sua sessão), no seu template
-    if (!media && m.media !== 'text' && m.storePhoto !== false && built.links?.length) {
+    if (!media && !couponPost && m.media !== 'text' && m.storePhoto !== false && built.links?.length) {
       try {
         // Vários produtos na mesma mensagem (cores, lista): monta uma colagem com as fotos de cada um,
         // embaixo do seu cabeçalho. A mesma foto repetida entra uma vez só.
@@ -334,7 +347,7 @@ export class Mirrorer {
     }
 
     // Sem foto não vai para o grupo: espera a foto chegar (até 30 min) e tenta de novo
-    if (!media && m.media !== 'text' && cfg.requirePhoto !== false && built.links?.length) {
+    if (!media && !couponPost && m.media !== 'text' && cfg.requirePhoto !== false && built.links?.length) {
       const created = photoWait?.created || Date.now();
       mdb.prepare("INSERT INTO mirror_waiting (created_at, mirror_id, source, text, kind, tries) VALUES (?, ?, ?, ?, 'foto', ?)").run(created, String(m.id), source || '', text, photoWait?.tries || 0);
       if (!photoWait) addHistory({ mirror: m.name, status: 'aguardando', reason: 'sem foto ainda: espera até 30 min e sai assim que a foto chegar', preview });
