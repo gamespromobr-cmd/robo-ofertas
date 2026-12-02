@@ -9,7 +9,7 @@ import { convertLink, awinDomains, detectStore, isShortener, amazonAsin } from '
 import { amazonImage, rememberedFinal, linkEvents } from './feed.js';
 import { db as mdb } from './db.js';
 import { renderArt, renderCollage, renderCampaign } from './art.js';
-import { detectCampaign, splitMultiOffer } from './parse.js';
+import { detectCampaign, splitMultiOffer, dropSoldOutCoupon } from './parse.js';
 import { fetchProductInfo } from './search.js';
 import { publicLink } from './publish.js';
 
@@ -60,6 +60,8 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   const price = passesPriceFilter(text, m.filter);
   if (!price.ok) return { ok: false, reason: `filtro de preço: ${price.reason}` };
 
+  // Cupom esgotado + "Outros cupons disponíveis 👉 link" saem do post
+  text = dropSoldOutCoupon(text);
   const awinMap = m.stores.includes('awin') ? await awinDomains(cfg.credentials.awin) : new Map();
   const urls = extractUrls(text);
   let out = text;

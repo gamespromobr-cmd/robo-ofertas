@@ -46,24 +46,33 @@ function parseMoney(s) {
 export function parsePrice(text) {
   if (!text) return {};
   const t = text.replace(/\*/g, '').replace(/~/g, '');
-  const values = [...t.matchAll(/R\$\s?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)/gi)].map((m) => ({
+  let values = [...t.matchAll(/R\$\s?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)/gi)].map((m) => ({
     value: parseMoney(m[1]),
     index: m.index,
     before: t.slice(Math.max(0, m.index - 25), m.index).toLowerCase(),
     after: t.slice(m.index + m[0].length, m.index + m[0].length + 15).toLowerCase(),
   }));
+  // Valor da parcela ("4x de R$ 76,29") e total parcelado ("R$ 305,15 em 4x") não são o preço nem o "De"
+  const isInst = (v) => /\d\s*x\s*(de\s*)?$/.test(v.before.trim()) || /^\s*(em|no|parcelado em|em até|até)\s*(até\s*)?\d{1,2}\s*x/.test(v.after)
+    || /(parcelado|no cart[aã]o)\W*$/.test(v.before);
+  // Preço com o cupom aplicado ("R$ 215,99 com cupom", "com o cupom: R$ 215,99") é o preço da oferta
+  const withCoupon = values.find((v) => /^\s*(com|usando|aplicando)\s*(o\s*)?cupom/.test(v.after) || /(com|usando|aplicando)\s*(o\s*)?cupom\W*$/.test(v.before));
+  const all = values;
+  values = values.filter((v) => !isInst(v));
+  if (!values.length) values = all;
   let oldPrice;
   let price;
   const deMatch = t.match(/\bde\s*:?\s*R\$\s?([\d.,]+)[\s\S]{0,40}?\bpor\s*:?\s*R\$\s?([\d.,]+)/i);
   if (deMatch) {
     oldPrice = parseMoney(deMatch[1]);
     price = parseMoney(deMatch[2]);
+    if (withCoupon && withCoupon.value < price) price = withCoupon.value;
   } else if (values.length) {
     // Prefere o valor marcado como pix/por/agora; senão o menor valor encontrado
     const marked =
       values.find((v) => /^\W*(no pix|à vista|a vista|no boleto)/.test(v.after)) ||
       values.find((v) => /(pix|por|agora|apenas|sai|hoje)\W*$/.test(v.before));
-    price = marked ? marked.value : Math.min(...values.map((v) => v.value));
+    price = withCoupon ? withCoupon.value : marked ? marked.value : Math.min(...values.map((v) => v.value));
     const bigger = values.filter((v) => v.value > price);
     if (bigger.length) oldPrice = Math.max(...bigger.map((v) => v.value));
   }

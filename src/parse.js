@@ -39,6 +39,9 @@ const NOISE_LINE = /^(\s*(r\$|de:?\s*r\$|por:?\s*r\$|cupom|use o cupom|link|👉
 
 // "ou em até 12x de R$ 333,38 sem juros" → "em até 12x de R$ 333,38 sem juros"
 export function parseInstallments(text) {
+  // "ou R$ 305,15 em 4x" / "R$ 305,15 parcelado em até 4x" → total parcelado
+  const tot = String(text || '').match(/R\$\s?([\d.]+(?:,\d{2})?)\s*(?:parcelado\s*)?(?:em|no cart[aã]o em)\s*(?:até\s*)?(\d{1,2})\s*x(?!\s*(?:de\s*)?R\$)\s*(sem juros|s\/\s?juros)?/i);
+  if (tot && Number(tot[2]) >= 2) return `R$ ${tot[1]} em até ${Number(tot[2])}x${tot[3] ? ' sem juros' : ''}`;
   const m = String(text || '').match(/(?:em\s+até|até|em)\s*(\d{1,2})\s*x\s*(?:de\s*)?(R\$\s?[\d.]+(?:,\d{2})?)?\s*(sem juros|s\/\s?juros|com juros)?/i)
     || String(text || '').match(/\b(\d{1,2})\s*x\s*(?:de\s*)?(R\$\s?[\d.]+(?:,\d{2})?)\s*(sem juros|s\/\s?juros)?/i);
   if (!m || Number(m[1]) < 2) return null;
@@ -55,7 +58,7 @@ export function isPixPrice(text) {
 // Link de "Resgate o cupom aqui 👉" não é o produto: sai da lista de links do produto (fica em couponUrls)
 export function isCouponLink(text, u) {
   const before = text.slice(Math.max(0, u.index - 120), u.index).split('\n').slice(-2).join(' ');
-  return /resgat|pegue o cupom|ative o cupom|cupo(m|ns)\s*(aqui|:)?\s*(👉|➡️|:)?\s*$|todos os cupons/i.test(before) && !/compre|produto|oferta aqui|link da oferta/i.test(before.split('\n').pop() || '');
+  return /resgat|pegue o cupom|ative o cupom|outros cupons|mais cupons|cupons\s+(ainda\s+)?dispon|lista de cupons|cupo(m|ns)\s*(aqui|:)?\s*(👉|➡️|:)?\s*$|todos os cupons/i.test(before) && !/compre|produto|oferta aqui|link da oferta/i.test(before.split('\n').pop() || '');
 }
 
 export function parseOfferText(text) {
@@ -98,11 +101,40 @@ export function parseOfferText(text) {
   if (coupon && !/[A-Z]/.test(coupon)) coupon = null; // evita pegar números soltos
   if (coupon && /^(de|do|da|desconto|abaixo|aplicado|no|na)$/i.test(coupon)) coupon = null;
 
+  // "Cupom: 40N0C4RR1NH0 Esgotado ❌": o cupom acabou, não vai para o post
+  let couponSoldOut = null;
+  if (coupon && soldOutCoupon(text, coupon.split(' ou ')[0])) { couponSoldOut = coupon; coupon = null; }
+
   const installments = parseInstallments(text);
   const pix = isPixPrice(text);
   const freeShipping = /frete\s*gr[aá]tis/i.test(text);
 
-  return { title, store, price, oldPrice, discount, coupon, installments, pix, freeShipping, urls, couponUrls: couponUrls.map((u) => u.url) };
+  return { title, store, price, oldPrice, discount, coupon, couponSoldOut, installments, pix, freeShipping, urls, couponUrls: couponUrls.map((u) => u.url) };
+}
+
+const SOLD_OUT = /esgotad|acabou|expirad|encerrad|n[aã]o (est[aá] )?(mais )?(funciona|v[aá]lido)|❌/i;
+// O cupom tem "esgotado" na mesma linha ou na linha de baixo
+export function soldOutCoupon(text, code) {
+  const lines = String(text || '').split('\n');
+  const i = lines.findIndex((l) => l.includes(code));
+  return i >= 0 && (SOLD_OUT.test(lines[i]) || (lines[i + 1] && SOLD_OUT.test(lines[i + 1]) && lines[i + 1].length < 40));
+}
+
+// Para o espelho: tira o cupom esgotado e o bloco "Outros cupons ainda disponíveis 👉 link" (link de cupons de outro grupo)
+export function dropSoldOutCoupon(text) {
+  const lines = String(text || '').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/cupo/i.test(l) && SOLD_OUT.test(l)) continue;
+    if (/^\W*(esgotad|acabou)\W*$/i.test(l)) continue;
+    if (/outros cupons|mais cupons|cupons\s+(ainda\s+)?dispon/i.test(l)) {
+      if (!/https?:\/\//.test(l) && lines[i + 1] && /^\W*https?:\/\/\S+\s*$/.test(lines[i + 1].replace(/[👉➡️🔗]/gu, ''))) i++;
+      continue;
+    }
+    out.push(l);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
 // Mensagem só de cupom (sem produto): "Novo Cupom no Mercado Livre | 10% OFF em R$79 | Cupom: BLACKFRIDAY"
