@@ -212,7 +212,17 @@ export function sameOffer(a, b) {
   const bb = brandOf(b.title);
   if (ba && bb && ba !== bb) return 0;
   if (a.category && b.category && a.category !== 'Outros' && b.category !== 'Outros' && a.category !== b.category) return 0;
+  // Um é kit/bundle/"+ 2 jogos" e o outro não: produtos diferentes (PS5 Digital x Bundle PS5 + 2 jogos)
+  const KIT = /\b(bundle|combo|kit|pacote|\+\s*\d*\s*jogos?|com\s+\d+\s+jogos?|\+\s*jogo)\b|\+/i;
+  if (KIT.test(a.title) !== KIT.test(b.title)) return 0;
   const sim = titleSimilarity(a.title, b.title);
+  // Os dois títulos têm que ser parecidos nos dois sentidos (título curto não "cabe" dentro de um título longo de outro produto)
+  const tok = (t) => new Set(String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 1));
+  const A = tok(a.title);
+  const B = tok(b.title);
+  let inter = 0;
+  for (const w of A) if (B.has(w)) inter++;
+  if (inter / Math.max(A.size, B.size) < 0.5) return 0;
   // Postadas muito longe no tempo: exige mais
   const hours = Math.abs((a.created_at || 0) - (b.created_at || 0)) / 3600000;
   const timeBonus = hours <= 6 ? 0.05 : hours <= 24 ? 0 : -0.05;
@@ -220,7 +230,7 @@ export function sameOffer(a, b) {
     const diff = Math.abs(a.price - b.price) / Math.max(a.price, b.price);
     if (diff > 0.05) return 0;
     const score = sim + timeBonus + (diff <= 0.01 ? 0.05 : 0);
-    return score >= 0.7 ? Math.min(1, score) : 0;
+    return sim >= 0.75 && score >= 0.8 ? Math.min(1, score) : 0;
   }
   return sim + timeBonus >= 0.9 ? sim : 0;
 }

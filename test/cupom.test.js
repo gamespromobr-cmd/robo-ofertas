@@ -40,3 +40,13 @@ test('lista de cupons é post de cupom', async () => {
   const { couponPostKind } = await import('../src/parse.js');
   assert.equal(couponPostKind('Lista de Cupons Mercado Livre em Selecionados - (Mercado Livre)\n\n25% OFF, Limite de R$ 500 OFF: MIMOTOP25\n👉 https://meli.la/a\n\n30% OFF, Limite de R$ 500 OFF: MIMOTOP30\n👉 https://meli.la/b'), 'novo');
 });
+
+test('mesma oferta: PS5 Digital não casa com Bundle PS5 + 2 jogos', async () => {
+  const { sameOffer } = await import('../src/feed.js');
+  const t = Date.now();
+  const a = { title: 'PlayStation 5 Edição Digital', store: 'amazon', price: 4139.1, created_at: t, category: 'Games' };
+  const b = { title: 'Bundle Console PlayStation 5 Slim + 2 Jogos — Digital - Magazine Luiza', store: 'amazon', price: 4299, created_at: t - 3600000, category: 'Games' };
+  assert.equal(sameOffer(a, b), 0);
+  const c = { title: 'Console PlayStation 5 Edição Digital Slim', store: 'amazon', price: 4139.1, created_at: t - 3600000, category: 'Games' };
+  assert.ok(sameOffer(a, c) > 0);
+});
