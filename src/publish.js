@@ -372,8 +372,9 @@ export class QueueWorker {
       }
       if (image && image.length < 1500) image = null; // imagem vazia (ex.: 1x1 da Amazon)
       // Sem foto não vai para o grupo: espera a foto chegar (o robô busca a cada 2 min) e tenta de novo; desiste em 30 min
-      if (!image && getConfig().requirePhoto !== false && item.offer_id) {
-        const o = db.prepare('SELECT image_url, image_path FROM offers WHERE id = ?').get(item.offer_id);
+      // (vale também para o espelho: se o post ia com foto e a foto não carregou, não sai só com a prévia do link)
+      if (!image && getConfig().requirePhoto !== false && (item.offer_id || item.image_url || item.image_path)) {
+        const o = item.offer_id ? db.prepare('SELECT image_url, image_path FROM offers WHERE id = ?').get(item.offer_id) : null;
         if (o && (o.image_url || o.image_path) && o.image_url !== item.image_url) {
           db.prepare("UPDATE queue SET status='pendente', image_url = ?, image_path = COALESCE(image_path, ?) WHERE id=?").run(o.image_url, o.image_path, item.id);
           return;

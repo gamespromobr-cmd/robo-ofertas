@@ -724,7 +724,6 @@ function mirrorEditor() {
    <div class="row"><div><label>Nome</label><input type="text" id="mi-name" value="${esc(m.name)}"></div><div><label>&nbsp;</label><label class="inline"><input type="checkbox" id="mi-on" ${m.enabled ? 'checked' : ''}> Ligado</label></div></div>
    <h3>1. De onde vêm</h3>${groupPicker('mi-src', m.sources)}
    <label>Esperar entre ofertas da mesma origem (min, 0 = sem espera)</label><input type="number" id="mi-int" value="${m.intervalMin}">
-   <h3>Cupons: de quais grupos publicar</h3><p class="muted">Posts que são só de cupom (cupom novo, lista de cupons, cupom esgotado, campanha com cupom) saem <b>só</b> dos grupos marcados aqui, com a mesma imagem do post original. Dos outros grupos, só as ofertas de produto são espelhadas. O cupom que vem dentro de uma oferta de produto sempre vai junto com ela.</p>${groupPicker('mi-cup', m.couponSources || [])}
    <h3>2. Para onde vão</h3>${groupPicker('mi-dst', m.targets, { onlyAdmin: true })}
    <h3>3. Lojas</h3>${chips('mi-stores', storeOpts().filter(([k]) => S.state.configured.includes(k)), m.stores)}
    <label class="inline"><input type="checkbox" id="mi-only" ${m.onlyStoreLinks ? 'checked' : ''}> Postar só ofertas dessas lojas</label>
@@ -743,7 +742,7 @@ function mirrorEditor() {
    <div class="card"><h2>Testar</h2><p class="muted">Cole uma oferta como chega na origem. Nada é enviado.</p><textarea id="mi-test" style="min-height:120px"></textarea><div class="btns"><button class="btn sec" onclick="testMirror()">Testar</button></div><div id="mi-res"></div></div>`;
 }
 function readMirror() {
-  return { ...editing.m, name: $('#mi-name').value, enabled: $('#mi-on').checked, sources: pickedGroups('mi-src'), couponSources: pickedGroups('mi-cup'), targets: pickedGroups('mi-dst'), intervalMin: Number($('#mi-int').value || 0),
+  return { ...editing.m, name: $('#mi-name').value, enabled: $('#mi-on').checked, sources: pickedGroups('mi-src'), targets: pickedGroups('mi-dst'), intervalMin: Number($('#mi-int').value || 0),
     stores: chipVals('mi-stores'), onlyStoreLinks: $('#mi-only').checked, media: chipVal('mi-media') || 'original', storePhoto: $('#mi-sp').checked, linkPreview: $('#mi-prev').checked, noRepeatProduct: $('#mi-rp').checked, noRepeatPhoto: $('#mi-rf').checked,
     mentions: chipVal('mi-ment') || 'remove', sites: chipVal('mi-sites') || 'remove', window: { enabled: $('#mi-win').checked, from: Number($('#mi-from').value), to: Number($('#mi-to').value) },
     footer: $('#mi-foot').value, blockedWords: $('#mi-block').value, filter: { minPrice: $('#mi-minp').value, maxPrice: $('#mi-maxp').value, minDiscount: $('#mi-mind').value },
@@ -792,8 +791,9 @@ function pWhatsapp() {
   const groups = w.groups || [];
   return conn + (groups.length ? `<div class="card"><h2>Grupos</h2><label class="inline"><input type="checkbox" ${all ? 'checked' : ''} onchange="S.cfg.feedAllGroups=this.checked;saveCfg('Salvo ✔').then(render)"> <b>Monitorar no Feed todos os grupos em que o número não é admin</b></label>
      <p class="muted">Quanto mais grupos de promoção o número do robô participar (de games, de tecnologia, de ofertas em geral), mais ofertas chegam no Feed, a qualquer hora. Seus grupos (onde ele é admin) nunca entram. Desmarque um grupo abaixo para tirá-lo do Feed.</p>
-     <input type="text" placeholder="Buscar grupo…" oninput="filterRows(this)"><table id="g-table"><tr><th>Grupo</th><th>Membros</th><th>Admin</th><th>Monitorar no Feed</th></tr>
-     ${groups.map((g) => `<tr data-name="${esc(g.subject.toLowerCase())}"><td>${esc(g.subject)}</td><td>${g.size}</td><td>${g.isAdmin ? '✔' : ''}</td><td><input type="checkbox" ${inFeed(g) ? 'checked' : ''} onchange="toggleFeedSource('${g.jid}',this.checked)"></td></tr>`).join('')}</table></div>
+     <input type="text" placeholder="Buscar grupo…" oninput="filterRows(this)"><table id="g-table"><tr><th>Grupo</th><th>Membros</th><th>Admin</th><th>Monitorar no Feed</th><th title="Posts só de cupom (lista de cupons, cupom novo, cupom esgotado) deste grupo vão para os seus grupos. O cupom que vem dentro de uma oferta de produto sempre vai junto com ela, de qualquer grupo.">Copiar textos de cupom</th></tr>
+     ${groups.map((g) => `<tr data-name="${esc(g.subject.toLowerCase())}"><td>${esc(g.subject)}</td><td>${g.size}</td><td>${g.isAdmin ? '✔' : ''}</td><td><input type="checkbox" ${inFeed(g) ? 'checked' : ''} onchange="toggleFeedSource('${g.jid}',this.checked)"></td><td>${g.isAdmin ? '' : `<input type="checkbox" ${(S.cfg.couponGroups || []).includes(g.jid) ? 'checked' : ''} onchange="toggleCouponGroup('${g.jid}',this.checked)">`}</td></tr>`).join('')}</table>
+     <p class="muted"><b>Copiar textos de cupom:</b> marque só os grupos em que você confia para cupons (ex.: Desconto em Games). Posts que são só de cupom (lista de cupons, cupom novo, cupom esgotado) só vão para os seus grupos se vierem de um grupo marcado. O cupom escrito numa oferta de produto vai sempre junto com a oferta.</p></div>
    <div class="card"><h2>Listas de disparo</h2><p class="muted">Junte seus grupos numa lista (ex.: "Todos os grupos de ofertas") e escolha a lista ao publicar, no Divulgador ou no Espelhamento: cada oferta sai em todos os grupos da lista, um depois do outro. Quando você abrir um grupo novo, é só colocá-lo na lista.</p>
      ${(S.cfg.lists || []).map((l, i) => `<div class="item"><b>${esc(l.name)}</b><small>${l.jids.length} grupos</small><button class="btn ghost sm" onclick="editList(${i})">Editar</button><button class="btn ghost sm" onclick="delList(${i})">✕</button></div>`).join('')}
      <h3>Nova lista</h3><input type="text" id="l-name" placeholder="Nome da lista">${groupPicker('l-groups', [], { onlyAdmin: true })}<div class="btns"><button class="btn sec" onclick="addList()">Criar lista</button></div></div>` : '');
@@ -804,6 +804,12 @@ async function toggleFeedSource(jid, on) {
   if (on) { s.add(jid); x.delete(jid); } else { s.delete(jid); x.add(jid); }
   S.cfg.feedSources = [...s]; S.cfg.feedExclude = [...x];
   await saveCfg(on ? 'Monitorando no Feed ✔' : 'Removido do Feed');
+}
+async function toggleCouponGroup(jid, on) {
+  const s = new Set(S.cfg.couponGroups || []);
+  if (on) s.add(jid); else s.delete(jid);
+  S.cfg.couponGroups = [...s];
+  await saveCfg(on ? 'Cupons deste grupo serão copiados ✔' : 'Cupons deste grupo não serão mais copiados');
 }
 async function addList() { const jids = pickedGroups('l-groups').filter((j) => !j.startsWith('list:')); if (!$('#l-name').value || !jids.length) return toast('Dê um nome e escolha grupos', true); S.cfg.lists = [...(S.cfg.lists || []), { name: $('#l-name').value, jids }]; await saveCfg(); render(); }
 async function delList(i) { if (!confirm('Excluir a lista? Divulgadores e espelhamentos que usam a lista deixam de enviar para ela.')) return; S.cfg.lists.splice(i, 1); await saveCfg(); render(); }

@@ -15,6 +15,7 @@ import { publicLink } from './publish.js';
 
 const LOCKED_HOST = /desconto\.games|descpromo\.com|godg\.me\/r/i;
 const FAIL = '\u0000falhou\u0000';
+const OFF = '\u0000loja-desligada\u0000';
 
 export const DEFAULT_MIRROR = {
   id: '',
@@ -38,7 +39,6 @@ export const DEFAULT_MIRROR = {
   filter: { minPrice: '', maxPrice: '', minDiscount: '' },
   replacements: [],
   offerPage: [], // lojas que passam pela página de oferta com botão
-  couponSources: [], // grupos de onde os posts de cupom podem sair (os outros: só ofertas de produto)
 };
 
 function nowInWindow(win) {
@@ -69,6 +69,7 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   const urls = extractUrls(text);
   let out = text;
   let converted = 0;
+  let offStore = '';
   const productKeys = [];
   const links = [];
 
@@ -90,7 +91,9 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
         productKeys.push(r.productKey);
         links.push({ store: r.store, from: u.url, to: finalLink, final: r.finalUrl });
       } else if (r.store && r.skipped) {
-        return { ok: false, reason: `link de loja desligada (${r.store}) — não vou repassar link de outro afiliado` };
+        // Loja desligada (ex.: AliExpress) num post com outras lojas: só essa parte sai; se for a única, o post não vai
+        replacement = OFF;
+        offStore = r.store;
       } else {
         // Link que não é de loja: site de quem postou, grupo, Instagram...
         if (/chat\.whatsapp\.com|wa\.me|whatsapp\.com\/channel|t\.me\/|linktr\.ee|beacons\.ai|bio\.link|instagram\.com|tiktok\.com/i.test(u.url)) replacement = '';
@@ -109,6 +112,12 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
       replacement = LOCKED_HOST.test(u.url) ? FAIL : (m.sites === 'replace' && cfg.profile.site ? cfg.profile.site : '');
     }
     out = out.slice(0, u.index) + replacement + out.slice(u.index + u.raw.length);
+  }
+
+  if (out.includes(OFF)) {
+    if (!converted) return { ok: false, reason: `link de loja desligada (${offStore}) — não vou repassar link de outro afiliado` };
+    if (splitMultiOffer(text)) out = out.split(/\n[ \t]*\n/).filter((blk) => !blk.includes(OFF)).join('\n\n');
+    out = out.split('\n').filter((l) => !l.includes(OFF)).join('\n');
   }
 
   // Post com várias versões/produtos (PS4 👉 link / R$ ...): a versão cujo link não abriu sai inteira
@@ -161,9 +170,16 @@ async function storePhoto(built, idx = 0) {
       if (row?.image_url) return row.image_url;
     }
   } catch { /* segue */ }
+  // Foto que a extensão já pegou quando o link foi resolvido (Magalu, ML, Shopee...)
+  try {
+    const row = mdb.prepare("SELECT image_url FROM resolved_links WHERE image_url IS NOT NULL AND (final_url = ? OR url = ?) ORDER BY at DESC LIMIT 1").get(url, first.from);
+    if (row?.image_url && !/images\/P\//.test(row.image_url)) return row.image_url;
+  } catch { /* segue */ }
   const asin = first.store === 'amazon' && amazonAsin(url);
   if (asin) imgUrl = await (await import('./amzphoto.js')).amazonPhoto(asin);
-  else if (first.store === 'mercadolivre') {
+  else if (first.store === 'shopee') {
+    try { imgUrl = (await (await import('./search.js')).shopeeItem(getConfig().credentials?.shopee, url))?.image || null; } catch { /* segue */ }
+  } else if (first.store === 'mercadolivre') {
     try { imgUrl = await (await import('./photos.js')).mlPhoto(url); } catch { /* sem sessão do ML */ }
   }
   if (!imgUrl) {
@@ -276,8 +292,8 @@ export class Mirrorer {
     // Posts de cupom (cupom novo, lista de cupons, cupom esgotado, campanha com cupom) só saem dos grupos que você escolheu
     // em "Cupons: de quais grupos publicar"; dos outros, o resto (ofertas de produto) continua saindo normalmente
     const cupomKind = couponPostKind(text) || (detectCampaign(text)?.coupons?.length ? 'novo' : null);
-    if (cupomKind && !expandTargets(m.couponSources || []).includes(source)) {
-      addHistory({ mirror: m.name, status: 'ignorada', reason: 'post de cupom de um grupo que não está em "Cupons: de quais grupos publicar"', preview });
+    if (cupomKind && !(cfg.couponGroups || []).includes(source)) {
+      addHistory({ mirror: m.name, status: 'ignorada', reason: 'post de cupom de um grupo sem "Copiar textos de cupom" (WhatsApp e Grupos)', preview });
       return;
     }
     let built;

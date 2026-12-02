@@ -72,6 +72,21 @@ export async function searchShopee(cred, keyword, { limit = 10, sortType = 1, pa
   });
 }
 
+// Um produto da Shopee pelo endereço (shopId.itemId): foto, nome e preço vêm da API de afiliados
+export async function shopeeItem(cred, url) {
+  if (!cred?.appId || !cred?.secret || !url) return null;
+  let full = url;
+  if (!/-i\.\d+\.\d+|\/product\/\d+\/\d+/.test(full)) {
+    try { full = await (await import('./links.js')).expandUrl(url); } catch { return null; }
+  }
+  const m = full.match(/-i\.(\d+)\.(\d+)/) || full.match(/\/product\/(\d+)\/(\d+)/);
+  if (!m) return null;
+  const data = await shopeeGraphql(cred, `{ productOfferV2(shopId: ${m[1]}, itemId: ${m[2]}, limit: 1) {
+    nodes { itemId productName price priceMin imageUrl productLink offerLink } } }`);
+  const n = data?.productOfferV2?.nodes?.[0];
+  return n ? { title: n.productName, price: Number(n.priceMin || n.price) || null, image: n.imageUrl, url: n.productLink || full, affiliateUrl: n.offerLink } : null;
+}
+
 // ---------------- Achar o produto pelo nome ----------------
 export async function findByTitle({ title, store, price }, credentials) {
   if (!title || !store) return null;

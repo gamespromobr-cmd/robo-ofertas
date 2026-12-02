@@ -126,6 +126,24 @@ export async function checkAmazonPhotos(limit = 15) {
   return n;
 }
 
+// Ofertas da Shopee sem foto: a foto vem da API de afiliados da Shopee (pelo código do produto)
+export async function checkShopeePhotos(limit = 15) {
+  const cred = getConfig().credentials?.shopee;
+  if (!cred?.appId || !cred?.secret) return 0;
+  const { shopeeItem } = await import('./search.js');
+  const rows = db.prepare(`SELECT id, product_url FROM offers WHERE store = 'shopee' AND product_url IS NOT NULL AND image_url IS NULL
+      AND image_path IS NULL AND COALESCE(srv_photo_tries, 0) < 3 AND created_at > ? ORDER BY created_at DESC LIMIT ?`).all(Date.now() - 72 * 3600000, limit);
+  let n = 0;
+  for (const r of rows) {
+    db.prepare('UPDATE offers SET srv_photo_tries = COALESCE(srv_photo_tries, 0) + 1 WHERE id = ?').run(r.id);
+    try {
+      const it = await shopeeItem(cred, r.product_url);
+      if (it?.image) { db.prepare('UPDATE offers SET image_url = ?, photo_ok = 1 WHERE id = ?').run(it.image, r.id); n++; }
+    } catch (e) { console.error('[fotos shopee]', e.message); }
+  }
+  return n;
+}
+
 // Ofertas do ML que ficaram sem foto (ex.: a sessão estava caída quando chegaram) ganham novas tentativas
 export function retryMlPhotos() {
   return db.prepare(`UPDATE offers SET srv_photo_tries = 0 WHERE store = 'mercadolivre' AND image_url IS NULL AND product_url IS NOT NULL
@@ -136,6 +154,8 @@ export class PhotoRunner {
   start() {
     const run = async () => {
       try { await checkAmazonPhotos(15); } catch (e) { console.error('[fotos amazon]', e.message); }
+      try { await (await import('./feed.js')).shopeeAutoMatch(8); } catch (e) { console.error('[shopee auto]', e.message); }
+      try { await checkShopeePhotos(15); } catch (e) { console.error('[fotos shopee]', e.message); }
       try { sharePhotos(); } catch { /* segue */ }
       try { await (await import('./feed.js')).publishReadyBundles(); } catch (e) { console.error('[listas]', e.message); }
       // 1º pela lista "Minhas recomendações" (a página do produto do ML bloqueia o servidor)

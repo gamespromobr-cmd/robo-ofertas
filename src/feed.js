@@ -6,7 +6,7 @@ import { db, IMAGES_DIR, logEvent } from './db.js';
 import { getConfig, saveConfig } from './store.js';
 import crypto from 'node:crypto';
 import { detectCampaign, extractNotes } from './parse.js';
-import { parseOfferText, parseCouponOnly, categorize, titleKey, CATEGORY_NAMES, splitMultiOffer, listItemTitle, titleSimilarity } from './parse.js';
+import { parseOfferText, parseCouponOnly, couponPostKind, categorize, titleKey, CATEGORY_NAMES, splitMultiOffer, listItemTitle, titleSimilarity } from './parse.js';
 import {
   detectStore, expandUrl, isShortener, amazonAsin, mlItemId, shopeeIds, aliexpressId, awinDomains,
   configuredStores, isMlSocial, resolveMlSocial,
@@ -345,6 +345,9 @@ export async function ingestMessage({ source, sourceName, text, getMedia, mediaT
     const po = parseOfferText(text);
     if (po?.couponSoldOut) for (const code of po.couponSoldOut.split(' ou ')) db.prepare('UPDATE coupons SET active = 0 WHERE code = ?').run(code.toUpperCase());
   } catch { /* segue */ }
+  // Post só de cupom (lista de cupons, cupom novo, esgotado) de grupo sem "Copiar textos de cupom": não entra no Feed
+  // (senão a lista de cupons vira "ofertas" com foto de produto e pode sair sozinha)
+  if (couponPostKind(text) && !(getConfig().couponGroups || []).includes(source)) return null;
   // Campanha / notícia (páginas de ofertas, categorias, cupons): vira UM card no Feed com arte própria
   const camp = detectCampaign(text);
   if (camp) return insertCampaign({ source, sourceName, text, camp });
@@ -563,6 +566,39 @@ export function backfillAmazonPhotos() {
   db.prepare("UPDATE resolved_links SET image_url = REPLACE(image_url, '._SL1000_.', '._SCRMZZZZZZ_.') WHERE image_url LIKE '%m.media-amazon.com/images/P/%._SL1000_.%'").run();
   // As fotos da Amazon são conferidas pelo PhotoRunner (checkAmazonPhotos), que troca as vazias
   return 0;
+}
+
+// Shopee com link travado (desconto.games): acha o mesmo produto pela API de afiliados da Shopee (nome + preço)
+// e resolve sozinho, sem você abrir o link. Só aceita quando o nome bate bem e o preço é o mesmo (até 5%).
+const shopeeTried = new Set();
+export async function shopeeAutoMatch(limit = 8) {
+  const cred = getConfig().credentials?.shopee;
+  if (!cred?.appId || !cred?.secret) return 0;
+  const { searchShopee } = await import('./search.js');
+  const rows = db.prepare("SELECT * FROM offers WHERE store = 'shopee' AND status = 'sem_link' AND title IS NOT NULL AND created_at > ? ORDER BY created_at DESC LIMIT 40")
+    .all(Date.now() - 12 * 3600000).filter((o) => !shopeeTried.has(o.id)).slice(0, limit);
+  let n = 0;
+  for (const o of rows) {
+    shopeeTried.add(o.id);
+    let nodes = [];
+    try { nodes = await searchShopee(cred, o.title.slice(0, 80), { limit: 20, sortType: 1 }); } catch (e) { console.error('[shopee auto]', e.message); continue; }
+    let best = null;
+    let score = 0;
+    for (const nd of nodes) {
+      const sim = titleSimilarity(o.title, nd.title);
+      const priceOk = o.price && nd.price ? Math.abs(nd.price - o.price) / o.price <= 0.05 : sim >= 0.9;
+      if (priceOk && sim >= 0.7 && sim > score) { score = sim; best = nd; }
+    }
+    if (!best?.url) continue;
+    db.prepare(`UPDATE offers SET product_url=?, product_key=?, status='ok', image_url=COALESCE(image_url, ?), affiliate_url=NULL, resolve_note=?, updated_at=?
+        WHERE id=? AND status='sem_link'`).run(best.url, best.productKey, best.image, `achado na Shopee pelo nome e preço (${Math.round(score * 100)}% parecido)`, Date.now(), o.id);
+    try {
+      const locked = JSON.parse(o.original_url || '[]').filter((u) => /desconto\.games|descpromo\.com/i.test(u));
+      if (locked.length === 1) rememberLink(locked[0], best.url, 'shopee', best.image, 'achado na Shopee pelo nome');
+    } catch { /* segue */ }
+    n++;
+  }
+  return n;
 }
 
 export function crossMatchAll() {
