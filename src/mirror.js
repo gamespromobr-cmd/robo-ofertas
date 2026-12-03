@@ -69,6 +69,8 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   const urls = extractUrls(text);
   let out = text;
   let converted = 0;
+  let couponConverted = 0; // links de "resgate o cupom" convertidos (não são produto, mas são link da loja)
+  let couponDropped = 0; // links de cupom travados que saíram
   let offStore = '';
   const productKeys = [];
   const links = [];
@@ -79,6 +81,7 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
     // "Resgate aqui o cupom 👉 desconto.games/..." travado: o link some (o texto do cupom fica); não segura o post
     if (LOCKED_HOST.test(u.url) && !rememberedFinal(u.url) && isCouponLink(text, u)) {
       out = out.slice(0, u.index) + out.slice(u.index + u.raw.length);
+      couponDropped++;
       continue;
     }
     try {
@@ -94,7 +97,8 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
         replacement = finalLink;
         // Link de "Resgate aqui o cupom 👉" é convertido (vira seu), mas não é produto: não entra na colagem,
         // nem no "a partir de", nem no controle de produto repetido
-        if (!isCouponLink(text, u)) {
+        if (isCouponLink(text, u)) couponConverted++;
+        else {
           converted++;
           productKeys.push(r.productKey);
           links.push({ store: r.store, from: u.url, to: finalLink, final: r.finalUrl });
@@ -142,7 +146,11 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
     out = out.split('\n').filter((l) => !(l.includes(FAIL) && !/https?:\/\//.test(l) && l.replaceAll(FAIL, '').replace(/[👉➡️🔗:\s-]/gu, '').length < 3)).join('\n').replaceAll(FAIL, '');
   }
 
-  if (m.onlyStoreLinks && converted === 0 && !couponPost) return { ok: false, reason: 'sem link das lojas escolhidas' };
+  // Só tinha link de cupom travado: espera (nunca manda post de cupom sem o link)
+  if (!converted && !couponConverted && couponDropped) return { ok: false, waiting: true, reason: 'link do cupom travado: fica aguardando. Assim que você resolver no Feed (🔓), sai sozinho' };
+  if (m.onlyStoreLinks && converted + couponConverted === 0) return { ok: false, reason: 'sem link das lojas escolhidas' };
+  // Nunca manda mensagem sem nenhum link quando o post original tinha link
+  if (urls.length && !/https?:\/\//.test(out)) return { ok: false, reason: 'nenhum link convertido: não vou mandar o post sem link' };
 
   out = handleMentions(out, m.mentions, cfg.profile.instagram);
   out = applyReplacements(out, m.replacements);
@@ -238,7 +246,10 @@ export class Mirrorer {
     const cfg = getConfig();
     mdb.prepare('DELETE FROM mirror_waiting WHERE created_at < ?').run(Date.now() - 12 * 3600000);
     for (const w of mdb.prepare("SELECT * FROM mirror_waiting WHERE COALESCE(kind, 'link') = 'link' ORDER BY created_at").all()) {
-      const locked = extractUrls(w.text).filter((u) => LOCKED_HOST.test(u.url) && !isCouponLink(w.text, u));
+      const allLocked = extractUrls(w.text).filter((u) => LOCKED_HOST.test(u.url));
+      const prodLocked = allLocked.filter((u) => !isCouponLink(w.text, u));
+      // Post só de cupom: espera o link do cupom; post de produto: o link do cupom não segura
+      const locked = prodLocked.length ? prodLocked : allLocked;
       if (locked.some((u) => !rememberedFinal(u.url))) continue; // ainda falta resolver algum
       const mirror = cfg.mirrors.find((x) => String(x.id) === String(w.mirror_id) && x.enabled);
       mdb.prepare('DELETE FROM mirror_waiting WHERE id = ?').run(w.id);

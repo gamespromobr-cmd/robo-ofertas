@@ -121,7 +121,7 @@ export function soldOutCoupon(text, code) {
 }
 
 // Mensagem que é só sobre cupom (sem produto): 'novo' (cupom liberado) ou 'esgotado' (aviso de que acabou)
-const NEW_COUPON = /novos?\s+cupo(m|ns)|cupo(m|ns)\s+(de desconto|liberad|ativ|nov|digit[aá]ve|resgat[aá]ve|dispon)|resgate\s+(aqui\s+)?(todos\s+)?(os\s+)?cupo|ative\s+(o\s+cupom\s+)?aqui/i;
+const NEW_COUPON = /novos?\s+cupo(m|ns)|cupo(m|ns)\s+(de desconto|liberad|ativ|nov|digit[aá]ve|resgat[aá]ve|dispon)|resgate\s+(aqui\s+)?(todos\s+)?(o\s+|os\s+|seu\s+)?cupo|cupo(m|ns)\s+aqui|pegue\s+(o\s+|seu\s+)?cupo|ative\s+(o\s+cupom\s+)?aqui/i;
 export function couponPostKind(text) {
   const t = String(text || '');
   if (!/cupo/i.test(t)) return null;
