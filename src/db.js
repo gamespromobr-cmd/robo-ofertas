@@ -163,6 +163,12 @@ export function cleanup() {
   db.prepare("DELETE FROM queue WHERE status IN ('enviada','cancelada','falha') AND created_at < ?").run(now - 30 * day);
   db.prepare('DELETE FROM log WHERE at < ?').run(now - 30 * day);
   db.prepare('DELETE FROM resolved_links WHERE at < ?').run(now - 30 * day);
+  // Memória de links "achados" pela mesma oferta de outra fonte antes da correção de 03/12 (itens de lista casavam errado)
+  const FIX = Date.parse('2026-12-03T02:40:00Z');
+  db.prepare("DELETE FROM resolved_links WHERE source = 'mesma oferta de outra fonte' AND at < ?").run(FIX);
+  db.prepare(`UPDATE offers SET status='sem_link', product_url=NULL, product_key=NULL, image_url=NULL, affiliate_url=NULL,
+      resolve_note='casado errado com outro item da lista: resolva de novo'
+      WHERE title LIKE '% — %' AND updated_at < ? AND created_at > ? AND (resolve_note LIKE 'link já resolvido antes (mesma oferta%' OR resolve_note LIKE 'link da loja achado na mesma oferta%')`).run(FIX, FIX - 3 * day);
   // Link que foi "achado" errado pela mesma oferta de outra fonte (PS5 Digital → Bundle PS5 + 2 jogos, 02/12)
   db.prepare("DELETE FROM resolved_links WHERE url LIKE '%desconto.games/Ga44n4n%'").run();
   db.prepare("UPDATE offers SET status='sem_link', product_url=NULL, product_key=NULL, image_url=NULL, affiliate_url=NULL, resolve_note='casado errado com o Bundle PS5 + 2 jogos: resolva de novo' WHERE id = 2357 AND product_key = 'amazon:B0FPGF9J2J'").run();

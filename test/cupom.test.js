@@ -50,3 +50,13 @@ test('mesma oferta: PS5 Digital não casa com Bundle PS5 + 2 jogos', async () =>
   const c = { title: 'Console PlayStation 5 Edição Digital Slim', store: 'amazon', price: 4139.1, created_at: t - 3600000, category: 'Games' };
   assert.ok(sameOffer(a, c) > 0);
 });
+
+test('itens de lista com o mesmo cabeçalho não casam entre si', async () => {
+  const { sameOffer } = await import('../src/feed.js');
+  const t = Date.now();
+  const a = { title: 'Games PlayStation Hits — 59,90 · Until Dawn', store: 'amazon', price: 57.9, created_at: t };
+  const b = { title: 'Games PlayStation Hits — Medievil', store: 'amazon', price: 57.9, created_at: t };
+  assert.equal(sameOffer(a, b), 0);
+  const c = { title: 'Jogos PlayStation Hits — Until Dawn PS4', store: 'amazon', price: 57.9, created_at: t };
+  assert.ok(sameOffer({ ...a, title: 'Games PlayStation Hits — Until Dawn PS4' }, c) >= 0);
+});

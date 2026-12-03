@@ -199,6 +199,16 @@ const brandOf = (t) => (String(t || '').toLowerCase().normalize('NFD').replace(/
 /** Pontuação 0..1 de "é a mesma oferta". 0 = não é. */
 export function sameOffer(a, b) {
   if (!a.title || !b.title || a.store !== b.store) return 0;
+  // Item de lista ("Games PlayStation Hits — Until Dawn"): o que identifica o produto é o nome DEPOIS do " — ".
+  // Comparar o título inteiro fazia "— Until Dawn" casar com "— Medievil" (mesmo cabeçalho da lista).
+  const label = (t) => (t.includes(' — ') ? t.split(' — ').slice(1).join(' ').replace(/^[\d.,\s·R$]+/, '').trim() : t);
+  if (a.title.includes(' — ') || b.title.includes(' — ')) {
+    const la = label(a.title);
+    const lb = label(b.title);
+    if (!la || !lb || titleSimilarity(la, lb) < 0.8) return 0;
+    // o resto da conferência (modelo, marca, preço) roda só com o nome do item
+    return sameOffer({ ...a, title: la }, { ...b, title: lb });
+  }
   const tokens = Math.min(...[a.title, b.title].map((t) => t.split(/\s+/).filter((w) => w.length > 1).length));
   if (tokens < 3) return 0;
   // Modelo/capacidade diferentes = produtos diferentes (Galaxy A55 x A56, PS5 825GB x 1TB)
@@ -256,9 +266,12 @@ export function crossMatch(offerId) {
       .run(source.product_url, source.product_key, status, source.image_url, `link da loja achado na mesma oferta de outra fonte (${source.source_name || 'outro grupo'})`, Date.now(), target.id);
     mergeDetails(target, source);
     // Guarda o link travado dessa oferta como resolvido: o espelhamento que estava aguardando libera sozinho
+    // Só quando o casamento é forte e não é item de lista: um casamento errado guardado na memória contamina os próximos posts
     try {
-      for (const u of JSON.parse(target.original_url || '[]')) {
-        if (/desconto\.games|descpromo\.com/i.test(u)) rememberLink(u, source.product_url, target.store, source.image_url, 'mesma oferta de outra fonte');
+      if (!target.title.includes(' — ') && !source.title.includes(' — ') && sameOffer(target, source) >= 0.9) {
+        for (const u of JSON.parse(target.original_url || '[]')) {
+          if (/desconto\.games|descpromo\.com/i.test(u)) rememberLink(u, source.product_url, target.store, source.image_url, 'mesma oferta de outra fonte');
+        }
       }
     } catch { /* segue */ }
   };

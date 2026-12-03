@@ -77,6 +77,7 @@ new MlHubRunner().start();
 new PhotoRunner().start();
 new SiteRunner().start();
 new HealthRunner(wa).start();
+try { cleanup(); } catch (e) { console.error("[limpeza]", e.message); }
 setInterval(cleanup, 6 * 3600000).unref();
 
 process.on('unhandledRejection', (e) => console.error('[erro]', e));
