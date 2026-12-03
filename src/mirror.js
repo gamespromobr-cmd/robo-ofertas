@@ -79,7 +79,23 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   for (const u of [...urls].reverse()) {
     let replacement = null;
     // "Resgate aqui o cupom 👉 desconto.games/..." travado: o link some (o texto do cupom fica); não segura o post
-    if (LOCKED_HOST.test(u.url) && !rememberedFinal(u.url) && isCouponLink(text, u)) {
+    if (LOCKED_HOST.test(u.url) && !rememberedFinal(u.url) && (isCouponLink(text, u) || (couponPost && /shopee/i.test(text)))) {
+      // Shopee: acha a página do cupom pela API (pelo nome escrito no post); se não achar, a página geral de cupons
+      // da Shopee com a sua ID. Assim o post de cupom não fica travado.
+      let camp = null;
+      if (/shopee/i.test(text) && m.stores.includes('shopee') && cfg.credentials?.shopee?.appId) {
+        const { shopeeCampaignLink } = await import('./search.js');
+        const before = text.slice(Math.max(0, u.index - 160), u.index).split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' ');
+        camp = await shopeeCampaignLink(cfg.credentials.shopee, before);
+        if (!camp) {
+          try { camp = { url: (await convertLink('https://shopee.com.br/m/cupom-de-desconto', cfg.credentials, { enabledStores: m.stores })).url }; } catch { /* segue */ }
+        }
+      }
+      if (camp?.url) {
+        out = out.slice(0, u.index) + camp.url + out.slice(u.index + u.raw.length);
+        couponConverted++;
+        continue;
+      }
       out = out.slice(0, u.index) + out.slice(u.index + u.raw.length);
       couponDropped++;
       continue;

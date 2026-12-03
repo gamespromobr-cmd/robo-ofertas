@@ -72,6 +72,36 @@ export async function searchShopee(cred, keyword, { limit = 10, sortType = 1, pa
   });
 }
 
+// Páginas de campanha/cupom da Shopee (Super Ofertas, Pix Day, Cupom de Desconto...) pela API: o link já vem com a sua ID.
+// Usado quando o post de outro grupo tem "Resgate o cupom aqui 👉" com link travado: acha a página pelo nome escrito no post.
+const campCache = new Map();
+export async function shopeeCampaignLink(cred, label) {
+  if (!cred?.appId || !cred?.secret) return null;
+  const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const STOP = /^(shopee|na|no|da|do|de|em|aqui|resgate|resgatar|pegue|cupom|cupons|o|os|a|as|link|clique|confira|ative|outros|mais|e|com|ate|off|r|\d+)$/;
+  const words = norm(label).split(' ').filter((w) => w.length > 1 && !STOP.test(w));
+  const day = new Date().toISOString().slice(0, 10);
+  const key = `${day}|${words.join(' ')}`;
+  if (campCache.has(key)) return campCache.get(key);
+  let found = null;
+  if (words.length) {
+    try {
+      const data = await shopeeGraphql(cred, `{ shopeeOfferV2(keyword: ${JSON.stringify(words.slice(0, 4).join(' '))}, sortType: 1, page: 1, limit: 20) {
+        nodes { offerName offerLink originalLink periodEndTime } } }`);
+      const nodes = data?.shopeeOfferV2?.nodes || [];
+      let best = 0;
+      for (const n of nodes) {
+        if (n.periodEndTime && n.periodEndTime * 1000 < Date.now()) continue;
+        const name = new Set(norm(`${n.offerName} ${n.originalLink}`).split(' '));
+        const hit = words.filter((w) => name.has(w)).length / words.length;
+        if (hit > best && hit >= 0.6) { best = hit; found = { url: n.offerLink, name: n.offerName }; }
+      }
+    } catch (e) { console.error('[shopee campanha]', e.message); }
+  }
+  campCache.set(key, found);
+  return found;
+}
+
 // Um produto da Shopee pelo endereço (shopId.itemId): foto, nome e preço vêm da API de afiliados
 export async function shopeeItem(cred, url) {
   if (!cred?.appId || !cred?.secret || !url) return null;
