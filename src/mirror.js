@@ -95,7 +95,8 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
         ];
         // primeiro o que está escrito logo antes do link; depois o título do post ("Cupons Super Ofertas na Shopee")
         const head = text.split('\n').map((l) => l.trim()).find((l) => l.length > 3) || '';
-        const page = PAGES.find(([re]) => re.test(before)) || (/^\W*(r\$|\d|cupom|👉)/i.test(before.replace(/[*_~]/g, '')) || before.length < 30 ? PAGES.find(([re]) => re.test(head)) : null);
+        const onlyValue = before.replace(/r\$\s?[\d.,]+|\d+\s*%?|\b(off|em|no|na|de|acima|cupom|aqui|resgate)\b/gi, '').replace(/[^\p{L}]/gu, '').length < 4;
+        const page = PAGES.find(([re]) => re.test(before)) || (onlyValue ? PAGES.find(([re]) => re.test(head)) : null);
         if (page) {
           try { camp = { url: (await convertLink(page[1], cfg.credentials, { enabledStores: m.stores })).url }; } catch { /* segue */ }
         }
