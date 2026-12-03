@@ -86,7 +86,18 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
       if (/shopee/i.test(text) && m.stores.includes('shopee') && cfg.credentials?.shopee?.appId) {
         const { shopeeCampaignLink } = await import('./search.js');
         const before = text.slice(Math.max(0, u.index - 160), u.index).split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' ');
-        camp = await shopeeCampaignLink(cfg.credentials.shopee, before);
+        // Páginas conhecidas da Shopee pelo que está escrito no post (a API de campanhas só traz categorias)
+        const PAGES = [
+          [/super\s*ofertas/i, 'https://shopee.com.br/m/super-ofertas'],
+          [/rel[aâ]mpago|flash/i, 'https://shopee.com.br/flash_sale'],
+          [/frete\s*gr[aá]tis/i, 'https://shopee.com.br/m/frete-gratis'],
+          ...Object.entries(cfg.shopeePages || {}).map(([k, v]) => [new RegExp(k, 'i'), v]),
+        ];
+        const page = PAGES.find(([re]) => re.test(before));
+        if (page) {
+          try { camp = { url: (await convertLink(page[1], cfg.credentials, { enabledStores: m.stores })).url }; } catch { /* segue */ }
+        }
+        if (!camp) camp = await shopeeCampaignLink(cfg.credentials.shopee, before);
         if (!camp) {
           try { camp = { url: (await convertLink('https://shopee.com.br/m/cupom-de-desconto', cfg.credentials, { enabledStores: m.stores })).url }; } catch { /* segue */ }
         }
