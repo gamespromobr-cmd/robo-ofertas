@@ -90,7 +90,7 @@ export async function resolveOffer(offerId) {
       const direct = detectStore(raw, new Set(awinMap.keys()));
       if (!direct || isShortener(raw) || /mercadolivre\.com(\.br)?\/sec\//i.test(raw)) final = await expandUrl(raw);
       let s = detectStore(final, new Set(awinMap.keys()));
-      if (s === 'mercadolivre' && isMlSocial(final)) final = await resolveMlSocial(final);
+      if (s === 'mercadolivre' && isMlSocial(final)) final = await resolveMlSocial(final, o.title);
       if (s) {
         store = s;
         productUrl = final;

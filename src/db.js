@@ -163,6 +163,9 @@ export function cleanup() {
   db.prepare("DELETE FROM queue WHERE status IN ('enviada','cancelada','falha') AND created_at < ?").run(now - 30 * day);
   db.prepare('DELETE FROM log WHERE at < ?').run(now - 30 * day);
   db.prepare('DELETE FROM resolved_links WHERE at < ?').run(now - 30 * day);
+  // Astro Bot que saiu como Resonance (vitrine social do ML, 03/12)
+  db.prepare("DELETE FROM resolved_links WHERE url LIKE '%descpromo.com/r/TiiKlR%'").run();
+  db.prepare("UPDATE offers SET status='sem_link', product_url=NULL, product_key=NULL, image_url=NULL, affiliate_url=NULL, resolve_note='vitrine do ML resolvida no produto errado: resolva de novo' WHERE id = 2897 AND product_key = 'ml:MLB75906427'").run();
   // Memória de links "achados" pela mesma oferta de outra fonte antes da correção de 03/12 (itens de lista casavam errado)
   const FIX = Date.parse('2026-12-03T02:40:00Z');
   db.prepare("DELETE FROM resolved_links WHERE source = 'mesma oferta de outra fonte' AND at < ?").run(FIX);

@@ -356,23 +356,45 @@ export function normalizeCookie(raw) {
   return s.replace(/^cookie:\s*/i, '');
 }
 
-// Vitrine "social" de outro afiliado: pega o produto em destaque
-export async function resolveMlSocial(socialUrl) {
+// Vitrine "social" de outro afiliado (mercadolivre.com.br/social/...): a página tem VÁRIOS produtos.
+// Com o nome da oferta (hint), escolhe o card com nome parecido; sem card parecido, não chuta (erro → fica travado).
+// Antes pegava o destaque ou o primeiro produto da vitrine, e o post saía com outro produto (Astro Bot → Resonance).
+export async function resolveMlSocial(socialUrl, hint = '') {
   const res = await safeFetch(socialUrl, { headers: { 'user-agent': UA, 'accept-language': 'pt-BR' }, signal: AbortSignal.timeout(15000) });
   const html = await res.text();
+  const unwrap = (u) => {
+    u = u.replace(/&amp;/g, '&');
+    if (u.includes('url=')) {
+      try { u = decodeURIComponent(new URL(u, socialUrl).searchParams.get('url') || u); } catch { /* mantém */ }
+    }
+    return u;
+  };
+  const cards = [];
+  for (const m of html.matchAll(/<a\b([^>]*poly-component__title[^>]*)>([\s\S]*?)<\/a>/g)) {
+    const href = (m[1].match(/href="([^"]+)"/) || [])[1];
+    const name = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    if (href && name) cards.push({ url: unwrap(href), name });
+  }
+  if (hint) {
+    const norm = (t) => new Set(String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/playstation\s*5/g, 'ps5').replace(/playstation\s*4/g, 'ps4')
+      .replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 1 && !/^(de|da|do|com|para|midia|fisica|jogo|game)$/.test(w)));
+    const H = norm(hint);
+    let best = null;
+    let score = 0;
+    for (const c of cards) {
+      const C = norm(c.name);
+      let inter = 0;
+      for (const w of C) if (H.has(w)) inter++;
+      const sc = inter / Math.max(1, Math.min(C.size, H.size));
+      if (sc > score) { score = sc; best = c; }
+    }
+    if (best && score >= 0.75) return best.url;
+    throw new Error(`vitrine do Mercado Livre com vários produtos: nenhum com o nome da oferta ("${String(hint).slice(0, 50)}")`);
+  }
   const featured = html.match(/rl-card-featured[\s\S]{0,4000}?poly-component__title[^>]*href="([^"]+)"/);
-  let url = featured ? featured[1].replace(/&amp;/g, '&') : null;
-  if (url && url.includes('url=')) {
-    try {
-      url = decodeURIComponent(new URL(url, socialUrl).searchParams.get('url') || url);
-    } catch { /* mantém */ }
-  }
-  if (!url) {
-    const any = html.match(/https:\/\/(?:produto\.mercadolivre\.com\.br\/MLB-?\d+[^"\s?<]*|www\.mercadolivre\.com\.br\/[^"\s?<]*\/p\/MLB\d+)/);
-    url = any ? any[0] : null;
-  }
-  if (!url) throw new Error('não achei o produto na vitrine do Mercado Livre');
-  return url;
+  if (featured) return unwrap(featured[1]);
+  if (cards.length === 1) return cards[0].url;
+  throw new Error('vitrine do Mercado Livre com vários produtos: não dá para saber qual é o da oferta');
 }
 
 export async function mlCsrf(productUrl, cookie, ua = UA) {
@@ -495,11 +517,13 @@ export async function amazonShortUrl(longUrl, cred, { noCache = false } = {}) {
 }
 
 // ---------------- Conversão de um link ----------------
-export async function convertLink(rawUrl, credentials, { enabledStores, awinMap } = {}) {
+export async function convertLink(rawUrl, credentials, { enabledStores, awinMap, hint } = {}) {
   let finalUrl = rawUrl;
   if (isShortener(rawUrl) || /mercadolivre\.com(\.br)?\/sec\//i.test(rawUrl)) {
     finalUrl = await expandUrl(rawUrl);
   }
+  // Vitrine social de outro afiliado: escolhe o produto pelo nome da oferta
+  if (isMlSocial(finalUrl)) finalUrl = await resolveMlSocial(finalUrl, hint);
   const domains = awinMap || new Map();
   let store = detectStore(finalUrl, new Set(domains.keys()));
   // Link de um encurtador que a gente não conhece (amzlink.to, encurtador de outro grupo...): abre para ver

@@ -115,7 +115,10 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
       continue;
     }
     try {
-      const r = await convertLink(rememberedFinal(u.url) || u.url, cfg.credentials, { enabledStores: m.stores, awinMap });
+      // Nome da oferta (para vitrines com vários produtos): o título do post, ou o rótulo logo antes do link em listas
+      const near = text.slice(Math.max(0, u.index - 200), u.index).split('\n').map((l) => l.trim()).filter((l) => l && !/^👉?$/.test(l)).slice(-2).join(' ');
+      const hint = splitMultiOffer(text) ? near : firstTitle(text);
+      const r = await convertLink(rememberedFinal(u.url) || u.url, cfg.credentials, { enabledStores: m.stores, awinMap, hint });
       if (r.store && !r.skipped && r.url) {
         // Link já curto da loja (meli.la, link.amazon...) vai como está; link longo sai curto pelo seu domínio
         let finalLink = isShortener(r.url) ? r.url : publicLink(r.url, { store: r.store, id: null, title: null });
