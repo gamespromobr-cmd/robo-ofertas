@@ -1,3 +1,4 @@
+import { logEvent } from './db.js';
 import { safeFetch, readLimited } from './netguard.js';
 // Busca de produtos pelo nome (para ofertas sem link aproveitável) e leitura de páginas de produto.
 import crypto from 'node:crypto';
@@ -75,6 +76,7 @@ export async function searchShopee(cred, keyword, { limit = 10, sortType = 1, pa
 // Páginas de campanha/cupom da Shopee (Super Ofertas, Pix Day, Cupom de Desconto...) pela API: o link já vem com a sua ID.
 // Usado quando o post de outro grupo tem "Resgate o cupom aqui 👉" com link travado: acha a página pelo nome escrito no post.
 const campCache = new Map();
+let campList = null;
 export async function shopeeCampaignLink(cred, label) {
   if (!cred?.appId || !cred?.secret) return null;
   const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -86,17 +88,26 @@ export async function shopeeCampaignLink(cred, label) {
   let found = null;
   if (words.length) {
     try {
-      const data = await shopeeGraphql(cred, `{ shopeeOfferV2(keyword: ${JSON.stringify(words.slice(0, 4).join(' '))}, sortType: 1, page: 1, limit: 20) {
-        nodes { offerName offerLink originalLink periodEndTime } } }`);
-      const nodes = data?.shopeeOfferV2?.nodes || [];
+      // Lista das campanhas ativas da Shopee (guardada por 1h) e compara com o nome escrito no post
+      if (!campList || Date.now() - campList.at > 3600000) {
+        const all = [];
+        for (let page = 1; page <= 4; page++) {
+          const data = await shopeeGraphql(cred, `{ shopeeOfferV2(sortType: 2, page: ${page}, limit: 50) { nodes { offerName offerLink originalLink periodEndTime } pageInfo { hasNextPage } } }`);
+          all.push(...(data?.shopeeOfferV2?.nodes || []));
+          if (!data?.shopeeOfferV2?.pageInfo?.hasNextPage) break;
+        }
+        campList = { at: Date.now(), nodes: all };
+        logEvent('shopee', `campanhas da Shopee carregadas: ${all.length}`, { exemplos: all.slice(0, 25).map((n) => `${n.offerName} | ${String(n.originalLink || '').replace(/^https?:\/\/[^/]+/, '').slice(0, 50)}`) });
+      }
       let best = 0;
-      for (const n of nodes) {
+      for (const n of campList.nodes) {
         if (n.periodEndTime && n.periodEndTime * 1000 < Date.now()) continue;
-        const name = new Set(norm(`${n.offerName} ${n.originalLink}`).split(' '));
+        const name = new Set(norm(`${n.offerName} ${String(n.originalLink || '').replace(/[-/_]/g, ' ')}`).split(' '));
         const hit = words.filter((w) => name.has(w)).length / words.length;
         if (hit > best && hit >= 0.6) { best = hit; found = { url: n.offerLink, name: n.offerName }; }
       }
-    } catch (e) { console.error('[shopee campanha]', e.message); }
+      logEvent('shopee', found ? `cupom/campanha achado: ${found.name}` : 'campanha não achada: página geral de cupons', { texto: label.slice(0, 80), palavras: words });
+    } catch (e) { console.error('[shopee campanha]', e.message); logEvent('shopee', 'erro ao buscar campanhas', { erro: e.message }); }
   }
   campCache.set(key, found);
   return found;
