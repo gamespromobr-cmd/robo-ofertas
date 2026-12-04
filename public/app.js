@@ -1142,11 +1142,10 @@ async function pPostagens() {
   }).join('');
   const bySrc = (d.bySource || []).sort((a, b) => b.n - a.n).map((x) => `<tr><td>${esc(groupName(x.source))}</td><td>${x.n}</td><td>${x.sent || 0}</td><td>${x.n - (x.sent || 0)}</td><td>${x.n ? Math.round(((x.sent || 0) / x.n) * 100) : 0}%</td></tr>`).join('');
   return `<div class="card"><p class="muted" style="margin:0">Cada mensagem que chega dos grupos de origem aparece aqui, com o que aconteceu: <b>enviada</b> para o seu grupo, <b>aguardando</b> (link travado ou foto) ou <b>não foi</b> (e o motivo). Começa a contar a partir desta versão do robô.</p></div>
-    <div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <div class="card"><div class="filters">
       <select id="pq-h" onchange="postsApply()">${[[6, 'Últimas 6h'], [24, 'Últimas 24h'], [72, 'Últimos 3 dias'], [168, 'Últimos 7 dias']].map(([v, l]) => `<option value="${v}" ${String(postsQ.hours) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <select id="pq-src" onchange="postsApply()"><option value="">Todos os grupos de origem</option>${srcOpts.map((j) => `<option value="${esc(j)}" ${postsQ.source === j ? 'selected' : ''}>${esc(groupName(j))}</option>`).join('')}</select>
-      <input id="pq-q" placeholder="Buscar no texto (ex.: PS5, Shopee)" value="${esc(postsQ.q)}" onkeydown="if(event.key==='Enter')postsApply()" style="flex:1;min-width:180px">
-      <button class="btn sm" onclick="postsApply()">Buscar</button>
+      <input id="pq-q" placeholder="Buscar no texto (ex.: PS5, Shopee)" value="${esc(postsQ.q)}" onkeydown="if(event.key==='Enter')postsApply()" onchange="postsApply()">
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
       ${chip('', 'Todas', total)}${chip('enviada', '✔ Enviadas', c.enviada || 0)}${chip('nao_enviada', '✕ Não foram', notSent)}${chip('aguardando', '⏳ Aguardando', c.aguardando || 0)}${chip('ignorada', 'Ignoradas', c.ignorada || 0)}${chip('erro', 'Erros', c.erro || 0)}
