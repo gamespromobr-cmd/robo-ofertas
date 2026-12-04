@@ -190,6 +190,8 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   out = tidy(out);
   if (m.footer?.trim()) out += '\n\n' + m.footer.trim();
   log.links = links;
+  // Lista em que alguns itens vêm só com 👉 link + preço (sem o nome do produto): coloca o nome do produto da loja
+  if (splitMultiOffer(text) && !m.keepListAsIs) out = await nameListItems(out, links);
   return { ok: true, text: out, productKeys, links, storeUrls: links.map((l) => l.final || l.from), title: firstTitle(out), price: parsePrice(text) };
 }
 
@@ -207,6 +209,42 @@ function firstTitle(t) {
 }
 
 // Foto da loja para a oferta espelhada (nunca a arte do grupo de origem)
+const nameCache = new Map();
+function shortName(t) {
+  return String(t || '').replace(/\s+/g, ' ').replace(/^(jogo|game)\s+(eletr[oô]nico\s+)?(para\s+)?/i, '').replace(/\s*[-–|,]\s*(sony|nintendo|microsoft|playstation\s*\d?|ps[45]|xbox[^,]*|switch[^,]*)\s*$/i, '')
+    .replace(/\s*\((?:edi[çc][aã]o\s+padr[aã]o|standard edition)\)\s*/i, ' ').trim().slice(0, 70).trim();
+}
+export async function nameListItems(out, links) {
+  const blocks = out.split(/\n[ \t]*\n/);
+  const jobs = blocks.map(async (blk, i) => {
+    const lines = blk.split('\n');
+    const firstReal = lines.find((l) => l.trim());
+    if (!firstReal || !/^\s*(👉|➡️|🔗|🛒)?\s*https?:\/\//u.test(firstReal)) return; // já tem nome (ou não é item)
+    const to = (firstReal.match(/https?:\/\/\S+/) || [])[0];
+    const l = links.find((x) => x.to === to);
+    const url = l?.final || l?.from;
+    if (!url) return;
+    let name = nameCache.get(url);
+    if (name === undefined) {
+      name = null;
+      try {
+        if (l.store === 'shopee') name = (await (await import('./search.js')).shopeeItem(getConfig().credentials?.shopee, url))?.title || null;
+        else if (l.store !== 'mercadolivre' && l.store !== 'magalu') name = (await fetchProductInfo(url))?.title || null;
+        if (!name) {
+          // Nome que já está no Feed (de outro grupo ou da extensão), menos o cabeçalho da própria lista
+          const head = firstTitle(out).toLowerCase();
+          const row = mdb.prepare("SELECT title FROM offers WHERE product_url = ? AND title NOT LIKE '% — %' ORDER BY created_at DESC LIMIT 5").all(url).find((r) => !head.includes(String(r.title).toLowerCase().slice(0, 20)));
+          name = row?.title || null;
+        }
+      } catch { /* sem nome */ }
+      nameCache.set(url, name);
+    }
+    if (name) blocks[i] = `${shortName(name)}\n${blk.replace(/^\n+/, '')}`;
+  });
+  await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, 25000))]);
+  return blocks.join('\n\n');
+}
+
 async function storePhoto(built, idx = 0) {
   const first = built.links?.[idx];
   if (!first) return null;
