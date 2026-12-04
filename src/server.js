@@ -673,13 +673,40 @@ export function createServer({ wa }) {
   }));
 
   // Fila
-  r.get('/api/queue', h((req) => db.prepare(`SELECT q.*, o.title FROM queue q LEFT JOIN offers o ON o.id = q.offer_id
+  r.get('/api/queue', h((req) => db.prepare(`SELECT q.*, o.title, o.store, o.price, o.source_name, o.source_jid, o.image_url AS offer_image, o.image_path AS offer_image_path, o.bundle_key
+      FROM queue q LEFT JOIN offers o ON o.id = q.offer_id
       ${req.query.status ? 'WHERE q.status = ?' : ''} ORDER BY q.id DESC LIMIT 200`).all(...(req.query.status ? [req.query.status] : []))));
   r.post('/api/queue/cancel', h((req) => {
     if (req.body.all) return { n: db.prepare("UPDATE queue SET status='cancelada' WHERE status='pendente'").run().changes };
     const ids = req.body.ids || [];
     for (const id of ids) db.prepare("UPDATE queue SET status='cancelada' WHERE id=? AND status='pendente'").run(id);
     return { n: ids.length };
+  }));
+  // Editar a mensagem de um envio pendente e/ou trocar um link dela (o link novo é convertido para o seu)
+  r.post('/api/queue/:id/edit', h(async (req) => {
+    const q = db.prepare('SELECT * FROM queue WHERE id = ?').get(req.params.id);
+    if (!q) throw new Error('envio não encontrado');
+    if (!['pendente', 'falha'].includes(q.status)) throw new Error('esse envio já saiu');
+    let text = String(req.body.text ?? q.text);
+    if (text.trim().length < 3) throw new Error('mensagem vazia');
+    const cfg = getConfig();
+    const offer = q.offer_id ? db.prepare('SELECT * FROM offers WHERE id = ?').get(q.offer_id) : null;
+    for (const rep of req.body.replace || []) {
+      const from = String(rep.from || '');
+      const url = String(rep.url || '').trim();
+      if (!from || !url) continue;
+      if (!/^https?:\/\//.test(url)) throw new Error('cole um link começando com http');
+      const r = await convertLink(url, cfg.credentials, { enabledStores: configuredStores(cfg.credentials) });
+      if (!r?.url) throw new Error(`não consegui converter ${url}`);
+      const link = publicLink(r.url, { store: r.store, id: offer?.id, title: offer?.title });
+      text = text.split(from).join(link);
+      if (offer && from && (text.includes(link))) {
+        db.prepare('UPDATE offers SET product_url = ?, store = ?, product_key = ?, affiliate_url = ?, status = ? , resolve_note = ?, updated_at = ? WHERE id = ?')
+          .run(r.finalUrl || url, r.store, r.productKey || productKeyFor(r.store, r.finalUrl || url), r.url, 'ok', 'link corrigido na Fila de Envios', Date.now(), offer.id);
+      }
+    }
+    db.prepare('UPDATE queue SET text = ?, status = ?, attempts = 0, last_error = NULL WHERE id = ?').run(text, 'pendente', q.id);
+    return db.prepare('SELECT * FROM queue WHERE id = ?').get(q.id);
   }));
   r.post('/api/queue/retry/:id', h((req) => {
     db.prepare("UPDATE queue SET status='pendente', attempts=0, scheduled_at=? WHERE id=?").run(Date.now(), req.params.id);
@@ -812,6 +839,23 @@ export function createServer({ wa }) {
     return out;
   }));
   r.get('/api/history', h(() => getHistory().slice(0, 200)));
+  // Resolver um link travado direto da aba Postagens: guarda na memória (a mensagem do espelho sai sozinha)
+  // e acerta as ofertas do Feed que têm esse mesmo link travado
+  r.post('/api/posts/resolve', h(async (req) => {
+    const orig = String(req.body.orig || '').trim();
+    let url = String(req.body.url || '').trim();
+    if (!/^https?:\/\//.test(orig) || !/^https?:\/\//.test(url)) throw new Error('cole um link começando com http');
+    const cfg = getConfig();
+    const awinMap = await awinDomains(cfg.credentials.awin);
+    let store = detectStore(url, new Set(awinMap.keys()));
+    if (!store || isShortener(url)) { url = await expandUrl(url); store = detectStore(url, new Set(awinMap.keys())); }
+    if (!store) throw new Error('esse link não é de uma loja suportada');
+    const offers = db.prepare('SELECT id FROM offers WHERE original_url LIKE ? AND created_at > ?').all(`%${orig.replace(/^https?:\/\//, '')}%`, Date.now() - 3 * 86400000);
+    for (const o of offers) { try { await setOfferLink(o.id, url, null, 'link colado na aba Postagens'); } catch { /* segue */ } }
+    rememberLink(orig, url, store, null, 'link colado na aba Postagens');
+    return { ok: true, store, offers: offers.length };
+  }));
+
   // Postagens: o que chegou dos grupos de origem e o que aconteceu com cada mensagem
   r.get('/api/posts', h((req) => listPosts({ status: req.query.status, source: req.query.source, q: req.query.q, hours: req.query.hours, limit: req.query.limit })));
   r.get('/api/log', h(() => db.prepare('SELECT * FROM log ORDER BY id DESC LIMIT 100').all()));

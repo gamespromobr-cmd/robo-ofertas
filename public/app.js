@@ -453,7 +453,7 @@ async function loadFeedGrid() {
   feedSeenMax = Math.max(feedSeenMax, ...r.rows.map((o) => o.created_at), 0);
   const fresh = prevMax ? r.rows.filter((o) => o.created_at > prevMax).length : 0;
   const needLink = r.rows.filter((o) => o.status === 'sem_link').length;
-  g.innerHTML = (needLink ? `<div class="card" style="padding:12px 16px"><b>${needLink} oferta(s) com link protegido do grupo de origem.</b> <span class="muted">Arraste para a barra de favoritos →</span> <a class="btn sec sm" href="${BOOKMARKLET()}" onclick="toast('Arraste para a barra de favoritos');return false">📌 Mandar pro robô</a> <span class="muted">Aí clique em <b>↗ Abrir link do grupo</b> no card e, na página do produto, clique no favorito: o robô troca pelo seu link.</span></div>` : '') + `<p class="muted">${r.total} ofertas${fresh ? ` · <b style="color:var(--accent)">${fresh} nova(s)</b>` : ''} · atualizado às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</p>` + (r.rows.length ? `<div class="grid">${r.rows.map((o) => offerCard(o, { isNew: prevMax && o.created_at > prevMax })).join('')}</div>`
+  g.innerHTML = (needLink ? `<div class="card" style="padding:12px 16px"><b>${needLink} oferta(s) com link protegido do grupo de origem.</b> <span class="muted">Arraste para a barra de favoritos →</span> <a class="btn sec sm" href="${BOOKMARKLET()}" onclick="toast('Arraste para a barra de favoritos');return false">📌 Mandar pro robô</a> <span class="muted">Aí clique em <b>↗ Abrir link do grupo</b> no card e, na página do produto, clique no favorito: o robô troca pelo seu link.</span></div>` : '') + feedFilterNote() + `<p class="muted">${r.total} ofertas${fresh ? ` · <b style="color:var(--accent)">${fresh} nova(s)</b>` : ''} · atualizado às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</p>` + (r.rows.length ? `<div class="grid">${r.rows.map((o) => offerCard(o, { isNew: prevMax && o.created_at > prevMax })).join('')}</div>`
     : `<div class="card"><p>Nenhuma oferta com esses filtros.</p><p class="muted">O Feed se enche com as ofertas dos grupos de promoção em que o número do robô está (todos os grupos em que ele não é admin entram sozinhos; veja <a href="#whatsapp">WhatsApp e Grupos</a>), com o garimpo da <a href="#shopee">Shopee</a> e com o que você cadastrar em <a href="#publicar">Publicar Oferta</a>.</p></div>`);
   renderBulk();
 }
@@ -761,14 +761,68 @@ async function testMirror() { $('#mi-res').innerHTML = '<p class="muted">Testand
 
 // ---------- Fila ----------
 let queueTab = 'pendente';
+let queueRows = [];
+const originLabel = (o) => !o ? '' : o === 'manual' ? 'publicado por você' : o.startsWith('auto') ? 'Divulgador automático' : o === 'garimpo' ? 'Garimpo' : o === 'espelhamento' ? 'Espelhamento' : o;
 async function pFila() {
   const rows = await api('queue' + (queueTab ? '?status=' + queueTab : ''));
+  queueRows = rows;
   const tabs = [['pendente', 'Pendentes'], ['enviada', 'Enviadas'], ['falha', 'Falhas'], ['', 'Todas']];
+  const pic = (q) => q.image_url || q.offer_image || (q.image_path ? `img/${q.image_path}` : '') || (q.offer_image_path ? `img/${q.offer_image_path}` : '');
+  const first = (t) => String(t || '').split('\n').map((l) => l.replace(/[*_~]/g, '').trim()).find((l) => l.length > 3) || '';
+  const card = (q) => {
+    const st = q.status === 'enviada' ? 'ok' : q.status === 'falha' ? 'bad' : q.status === 'pendente' ? 'info' : '';
+    const img = pic(q);
+    const links = (q.text.match(/https?:\/\/\S+/g) || []).length;
+    return `<div class="card" style="display:grid;grid-template-columns:${img ? '84px ' : ''}1fr;gap:12px;padding:12px;margin-bottom:8px">
+      ${img ? `<img src="${esc(img)}" style="width:84px;height:84px;object-fit:contain;background:#fff;border-radius:8px" onerror="this.style.display='none'">` : ''}
+      <div style="min-width:0">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <span class="tag ${st}">${q.status}</span>
+          ${q.store ? `<span class="tag">${esc(store(q.store))}</span>` : ''}
+          ${q.price ? `<b>${brl(q.price)}</b>` : ''}
+          ${q.bundle_key ? '<span class="tag info">lista</span>' : ''}
+          <span class="muted">${q.status === 'enviada' ? 'enviada ' + dt(q.sent_at) : 'sai ' + dt(q.scheduled_at)}</span>
+        </div>
+        <div style="margin:4px 0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(q.title || first(q.text))}">${esc(q.title || first(q.text))}</div>
+        <div class="muted" style="font-size:12px">
+          <b>Origem:</b> ${esc(q.source_name || (q.source_jid ? groupName(q.source_jid) : '') || originLabel(q.origin) || '—')}${q.source_name && q.origin ? ` · ${esc(originLabel(q.origin))}` : ''}
+          · <b>Para:</b> ${esc(groupName(q.target_jid))} · ${links} link(s)
+        </div>
+        ${q.last_error ? `<div class="tag bad" style="margin-top:4px">${esc(q.last_error)}</div>` : ''}
+        <div class="btns" style="margin:8px 0 0">
+          ${['pendente', 'falha'].includes(q.status) ? `<button class="btn sm" onclick="editQ(${q.id})">✎ Editar mensagem / corrigir link</button>` : ''}
+          ${q.status === 'pendente' ? `<button class="btn ghost sm" onclick="cancelQ(${q.id})">Cancelar</button>` : ''}
+          ${q.status === 'falha' ? `<button class="btn ghost sm" onclick="retryQ(${q.id})">Tentar de novo</button>` : ''}
+          <button class="btn ghost sm" onclick="viewQ(${q.id})">Ver mensagem</button>
+        </div>
+      </div></div>`;
+  };
   return `<div class="tabs">${tabs.map(([k, l]) => `<button class="${queueTab === k ? 'on' : ''}" onclick="queueTab='${k}';render()">${l}</button>`).join('')}</div>
-   <div class="card"><div class="btns" style="margin:0 0 10px"><button class="btn sec sm" onclick="render()">Atualizar</button><button class="btn danger sm" onclick="cancelAll()">Cancelar todas as pendentes</button></div>
-   ${rows.length ? `<table><tr><th>Quando</th><th>Grupo</th><th>Mensagem</th><th>Origem</th><th>Status</th><th></th></tr>${rows.map((q) => `<tr><td>${dt(q.sent_at || q.scheduled_at)}</td><td>${esc(groupName(q.target_jid))}</td>
-     <td>${esc((q.title || q.text).slice(0, 90))}</td><td class="muted">${esc(q.origin || '')}</td><td><span class="tag ${q.status === 'enviada' ? 'ok' : q.status === 'falha' ? 'bad' : q.status === 'pendente' ? 'info' : ''}">${q.status}</span>${q.last_error ? `<div class="muted">${esc(q.last_error)}</div>` : ''}</td>
-     <td>${q.status === 'pendente' ? `<button class="btn ghost sm" onclick="cancelQ(${q.id})">Cancelar</button>` : q.status === 'falha' ? `<button class="btn ghost sm" onclick="retryQ(${q.id})">Tentar de novo</button>` : ''}</td></tr>`).join('')}</table>` : '<p class="muted">Nada aqui.</p>'}</div>`;
+   <div class="card"><div class="btns" style="margin:0"><button class="btn sec sm" onclick="render()">Atualizar</button><button class="btn danger sm" onclick="cancelAll()">Cancelar todas as pendentes</button></div></div>
+   ${rows.length ? rows.map(card).join('') : '<div class="card"><p class="muted">Nada aqui.</p></div>'}`;
+}
+function viewQ(id) {
+  const q = queueRows.find((x) => x.id === id);
+  openModal(`<h2>Mensagem</h2><pre style="white-space:pre-wrap;font:inherit">${esc(q.text)}</pre><div class="btns"><button class="btn sec" onclick="closeModal()">Fechar</button></div>`);
+}
+function editQ(id) {
+  const q = queueRows.find((x) => x.id === id);
+  const links = [...new Set(q.text.match(/https?:\/\/\S+/g) || [])];
+  openModal(`<h2>Editar antes de enviar</h2>
+    <p class="muted">Origem: <b>${esc(q.source_name || originLabel(q.origin) || '—')}</b> · Para: <b>${esc(groupName(q.target_jid))}</b></p>
+    <label>Mensagem</label><textarea id="qe-text" rows="12" style="width:100%">${esc(q.text)}</textarea>
+    ${links.length ? `<h3>Corrigir link</h3><p class="muted">Cole o link certo da loja ao lado do link errado. O robô converte para o seu link de afiliado e troca na mensagem.</p>
+    ${links.map((l, i) => `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:4px 0"><a href="${esc(l)}" target="_blank" rel="noopener" class="muted" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l)} ↗</a><input id="qe-l${i}" data-from="${esc(l)}" placeholder="Link certo da loja (opcional)"></div>`).join('')}` : ''}
+    <div class="btns"><button class="btn" onclick="saveQ(${id})">Salvar${q.status === 'falha' ? ' e tentar de novo' : ''}</button><button class="btn sec" onclick="closeModal()">Cancelar</button></div>`);
+}
+async function saveQ(id) {
+  const replace = [...document.querySelectorAll('[id^="qe-l"]')].filter((i) => i.value.trim()).map((i) => ({ from: i.dataset.from, url: i.value.trim() }));
+  await guard(async () => {
+    await api(`queue/${id}/edit`, { text: $('#qe-text').value, replace });
+    closeModal();
+    toast(replace.length ? 'Link corrigido e mensagem salva ✔' : 'Mensagem salva ✔');
+    render();
+  });
 }
 async function cancelQ(id) { await api('queue/cancel', { ids: [id] }); render(); }
 async function cancelAll() { if (!confirm('Cancelar todos os envios pendentes?')) return; await api('queue/cancel', { all: true }); render(); }
@@ -1109,6 +1163,33 @@ function postsApply() {
   render();
 }
 function postsStatus(st) { postsQ.status = st; render(); }
+async function postResolve(orig, inputId) {
+  const url = $('#' + inputId).value.trim();
+  if (!url) return toast('Cole o link da loja', true);
+  await guard(async () => {
+    const r = await api('posts/resolve', { orig, url });
+    toast(`Link resolvido (${store(r.store)}) ✔${r.offers ? ` · ${r.offers} oferta(s) do Feed acertadas` : ''}`);
+    setTimeout(render, 4000);
+  });
+}
+// Aviso quando filtros salvos estão escondendo ofertas (preço, categoria, loja, desconto, selo)
+function feedFilterNote() {
+  const q = feedQuery;
+  const on = [];
+  if (q.minPrice) on.push(`preço a partir de R$ ${q.minPrice}`);
+  if (q.maxPrice) on.push(`preço até R$ ${q.maxPrice}`);
+  if (q.category) on.push(`${q.category.split(',').length} categoria(s)`);
+  if (q.store) on.push(`loja: ${q.store.split(',').map(store).join(', ')}`);
+  if (q.minDiscount) on.push(`desconto ${q.minDiscount}%+`);
+  if (q.badge) on.push('selo');
+  if (q.q) on.push(`busca "${q.q}"`);
+  return on.length ? `<div class="card" style="padding:10px 14px;border-color:var(--warn)"><b>Filtros ligados:</b> ${esc(on.join(' · '))}. <span class="muted">Ofertas fora deles (inclusive as que precisam de link) não aparecem.</span> <button class="btn sm" onclick="clearFeedFilters()">Limpar filtros</button></div>` : '';
+}
+function clearFeedFilters() {
+  feedQuery = { origin: feedQuery.origin || '', hours: feedQuery.hours || 24, status: 'todas_afiliaveis', sort: feedQuery.sort || 'recentes' };
+  try { localStorage.setItem('feedQuery', JSON.stringify(feedQuery)); } catch {}
+  render();
+}
 async function pPostagens() {
   const qs = new URLSearchParams(Object.entries(postsQ).filter(([, v]) => v !== '' && v != null)).toString();
   const d = await api(`posts?${qs}`);
@@ -1129,7 +1210,15 @@ async function pPostagens() {
         <span class="muted">${dt(r.at)}${r.updated_at - r.at > 60000 ? ` · atualizada ${ago(r.updated_at)}` : ''}</span>
         ${(r.links || []).map((l) => `<span class="tag">${esc(store(l.store))}</span>`).join('')}
       </div>
-      <div class="muted" style="margin:6px 0 4px">${esc(reasonTxt(r))}${travado ? ' · <a href="#feed" onclick="page=\'feed\'">resolver no Feed 🔓</a>' : ''}</div>
+      <div class="muted" style="margin:6px 0 4px">${esc(reasonTxt(r))}</div>
+      ${r.status === 'aguardando' && (r.locked || []).length ? `<div style="border:1px dashed var(--line);border-radius:8px;padding:8px;margin:6px 0">
+        <div class="muted" style="font-size:12px;margin-bottom:4px">Links travados desta mensagem: abra, copie o endereço da loja e cole aqui. Quando todos estiverem resolvidos, ela vai sozinha para o seu grupo.</div>
+        ${r.locked.map((l, i) => `<div style="display:flex;gap:6px;align-items:center;margin:4px 0;flex-wrap:wrap">
+          <span class="tag ${l.resolved ? 'ok' : 'warn'}">${l.resolved ? '✔ resolvido' : '🔒 travado'}</span>
+          <a href="${esc(l.url)}" target="_blank" rel="noopener" class="muted" style="font-size:12px">${esc(l.url.replace(/^https?:\/\//, ''))} ↗</a>
+          ${l.resolved ? '' : `<input id="lk-${r.id}-${i}" placeholder="Cole aqui o link da loja" style="flex:1;min-width:200px"><button class="btn sm" onclick="postResolve('${esc(l.url)}','lk-${r.id}-${i}')">Usar</button>`}
+        </div>`).join('')}
+      </div>` : ''}
       <details><summary class="muted" style="cursor:pointer">Mensagem do grupo de origem${r.out_text ? ' · e o que saiu no seu grupo' : ''}</summary>
         <div style="display:grid;grid-template-columns:${r.out_text ? '1fr 1fr' : '1fr'};gap:10px;margin-top:8px">
           <div><div class="muted" style="font-size:12px">Original (${esc(groupName(r.source))})</div><pre style="white-space:pre-wrap;font:inherit;font-size:13px;margin:4px 0">${esc(r.text || '')}</pre></div>

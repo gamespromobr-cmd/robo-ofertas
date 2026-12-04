@@ -284,7 +284,9 @@ export function listPosts({ status = '', source = '', q = '', hours = 24, limit 
   const counts = Object.fromEntries(mdb.prepare('SELECT status, COUNT(*) n FROM mirror_posts WHERE at > ? GROUP BY status').all(args[0]).map((r) => [r.status, r.n]));
   const bySource = mdb.prepare("SELECT source, COUNT(*) n, SUM(status = 'enviada') sent FROM mirror_posts WHERE at > ? GROUP BY source").all(args[0]);
   mdb.prepare('DELETE FROM mirror_posts WHERE at < ?').run(Date.now() - 15 * 86400000);
-  return { rows: rows.map((r) => ({ ...r, targets: JSON.parse(r.targets || '[]'), links: JSON.parse(r.links || '[]'), steps: JSON.parse(r.steps || '[]') })), counts, bySource };
+  // Links travados de cada mensagem (e se já foram resolvidos): dá para resolver direto na aba Postagens
+  const lockedOf = (t) => [...new Set(extractUrls(t || '').filter((u) => LOCKED_HOST.test(u.url)).map((u) => u.url))].map((u) => ({ url: u, resolved: !!rememberedFinal(u) }));
+  return { rows: rows.map((r) => ({ ...r, targets: JSON.parse(r.targets || '[]'), links: JSON.parse(r.links || '[]'), steps: JSON.parse(r.steps || '[]'), locked: lockedOf(r.text) })), counts, bySource };
 }
 
 export class Mirrorer {
