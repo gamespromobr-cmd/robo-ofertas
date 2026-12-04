@@ -60,3 +60,12 @@ test('itens de lista com o mesmo cabeçalho não casam entre si', async () => {
   const c = { title: 'Jogos PlayStation Hits — Until Dawn PS4', store: 'amazon', price: 57.9, created_at: t };
   assert.ok(sameOffer({ ...a, title: 'Games PlayStation Hits — Until Dawn PS4' }, c) >= 0);
 });
+
+test('nome de jogo repetido pelo grupo não é tratado como propaganda', async () => {
+  const { stripPromo, learnPromo } = await import('../src/promo.js');
+  const src = 'teste-promo@g.us';
+  for (let k = 0; k < 5; k++) learnPromo(src, `*Lista ${k} (Amazon)*\n\nMarvel vs Capcom Fighting Collection\n👉 https://x/${k}\nR$ 58,00\n\nRede Teste - entre no nosso grupo do zap agora\n`);
+  const out = stripPromo('*Games PS4 (Amazon)*\n\nMarvel vs Capcom Fighting Collection\n👉 https://x/9\nR$ 58,00\n\nRede Teste - entre no nosso grupo do zap agora', src);
+  assert.ok(out.includes('Marvel vs Capcom Fighting Collection'));
+  assert.ok(!out.includes('entre no nosso grupo'));
+});

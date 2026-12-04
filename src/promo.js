@@ -37,7 +37,20 @@ function learned(source) {
   return new Set(db.prepare('SELECT h FROM promo_lines WHERE source = ? AND n >= 4 AND last_at > ?').all(source, Date.now() - 7 * 86400000).map((r) => r.h));
 }
 
-export function isPromoLine(line, sourceSet = new Set()) {
+// Linha que é nome de produto/título: logo depois vem link ou preço, ou é o título do post, ou cita a loja.
+// Essas NUNCA são tratadas como "assinatura que o grupo repete" (nome de jogo se repete muito nos grupos).
+const STORE_NAME = /\((amazon|mercado livre|shopee|magalu|magazine luiza|kabum!?|aliexpress)\)|\b(ps[45]|playstation|xbox|switch|nintendo|pc)\b/i;
+function looksLikeItem(lines, i) {
+  if (STORE_NAME.test(lines[i])) return true;
+  if (lines.slice(0, i).every((l) => !l.trim())) return true; // primeira linha = título
+  for (let j = i + 1; j < Math.min(lines.length, i + 3); j++) {
+    if (!lines[j].trim()) continue;
+    return /https?:\/\/|r\$\s?\d|👉/i.test(lines[j]);
+  }
+  return false;
+}
+
+export function isPromoLine(line, sourceSet = new Set(), ctx = null) {
   const n = norm(line);
   if (!n) return false;
   const extra = (getConfig().stripPhrases || []).map((p) => norm(p)).filter((p) => p.length >= 4);
@@ -45,7 +58,7 @@ export function isPromoLine(line, sourceSet = new Set()) {
   if (/https?:|www\./i.test(line) || /r\$\s?\d/i.test(n)) return false;
   if (PROMO.test(n)) return true;
   if (/^([#@][\w.]+[\s,|·•]*)+$/.test(n) && ONLY_TAGS.test(n)) return true; // só hashtags/@perfis
-  if (!KEEP.test(n) && sourceSet.has(hash(n))) return true; // assinatura que o grupo repete
+  if (!KEEP.test(n) && sourceSet.has(hash(n)) && !(ctx && looksLikeItem(ctx.lines, ctx.i))) return true; // assinatura que o grupo repete
   return false;
 }
 
@@ -54,7 +67,7 @@ export function stripPromo(text, source) {
   if (!text) return text;
   const set = learned(source);
   const lines = String(text).split('\n');
-  let out = lines.filter((l) => !isPromoLine(l, set));
+  let out = lines.filter((l, i) => !isPromoLine(l, set, { lines, i }));
   // Sobra de formatação que ficou sozinha ("_- _", "* *", "—"): sai também
   if (out.length < lines.length) out = out.filter((l) => !l.trim() || /[\p{L}\p{N}]/u.test(l) || /\p{Extended_Pictographic}/u.test(l));
   out = out.join('\n');
