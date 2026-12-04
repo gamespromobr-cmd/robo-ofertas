@@ -65,9 +65,21 @@ async function setOfferLink(id, rawUrl, rawImage, note) {
   return db.prepare('SELECT * FROM offers WHERE id = ?').get(id);
 }
 
+// Foto que a extensão baixou no seu navegador (Magalu e outras lojas que bloqueiam o servidor): vira arquivo local
+function saveExtImage(data) {
+  const m = String(data || '').match(/^data:image\/(jpe?g|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) return null;
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length < 4000 || buf.length > 4 * 1024 * 1024) return null;
+  const name = `ext-${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 20)}.${m[1] === 'png' ? 'png' : m[1] === 'webp' ? 'webp' : 'jpg'}`;
+  const file = path.join(IMAGES_DIR, name);
+  if (!fs.existsSync(file)) fs.writeFileSync(file, buf);
+  return name;
+}
+
 // Link travado resolvido fora de uma oferta (aba Postagens): guarda na memória (a mensagem do espelho sai sozinha)
 // e acerta as ofertas do Feed que têm esse mesmo link travado
-async function resolveOrig(rawOrig, rawUrl) {
+async function resolveOrig(rawOrig, rawUrl, localImage = null) {
   const orig = String(rawOrig || '').trim();
   let url = String(rawUrl || '').trim();
   if (!/^https?:\/\//.test(orig) || !/^https?:\/\//.test(url)) throw new Error('link inválido');
@@ -77,8 +89,13 @@ async function resolveOrig(rawOrig, rawUrl) {
   if (!store || isShortener(url)) { url = await expandUrl(url); store = detectStore(url, new Set(awinMap.keys())); }
   if (!store) throw new Error('o link não abriu uma loja suportada');
   const offers = db.prepare('SELECT id FROM offers WHERE original_url LIKE ? AND created_at > ?').all(`%${orig.replace(/^https?:\/\//, '')}%`, Date.now() - 3 * 86400000);
-  for (const o of offers) { try { await setOfferLink(o.id, url, null, 'link resolvido na aba Postagens'); } catch { /* segue */ } }
-  rememberLink(orig, url, store, null, 'link resolvido na aba Postagens');
+  for (const o of offers) {
+    try {
+      await setOfferLink(o.id, url, null, 'link resolvido na aba Postagens');
+      if (localImage) db.prepare('UPDATE offers SET image_path = COALESCE(image_path, ?), photo_ok = 1 WHERE id = ?').run(localImage, o.id);
+    } catch { /* segue */ }
+  }
+  rememberLink(orig, url, store, localImage ? `local:${localImage}` : null, 'link resolvido na aba Postagens');
   return { ok: true, status: 'ok', store, offers: offers.length };
 }
 
@@ -334,8 +351,11 @@ export function createServer({ wa }) {
     }
   });
   r.get('/ext/pending', (req, res) => {
+    // ?store=magalu: só as da Magalu (a extensão resolve essas sozinha, mesmo com a correção automática desligada)
+    const onlyStore = /^[a-z]+$/.test(String(req.query.store || '')) ? String(req.query.store) : null;
     const rows = db.prepare(`SELECT id, original_url FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries, 0) < 2
-        ORDER BY created_at DESC LIMIT 30`).all(Date.now() - Number(getConfig().extQueueHours || 12) * 3600000);
+        ${onlyStore ? "AND (store = ? OR title LIKE '%(Magazine Luiza)%' OR title LIKE '%(Magalu)%')" : ''}
+        ORDER BY created_at DESC LIMIT 30`).all(Date.now() - Number(getConfig().extQueueHours || 12) * 3600000, ...(onlyStore ? [onlyStore] : []));
     const items = [];
     for (const o of rows) {
       const url = JSON.parse(o.original_url || '[]').find((u) => !/chat\.whatsapp|wa\.me|whatsapp\.com\/channel|t\.me\/|instagram|tiktok\.com\/@|youtu|godg\.me|linktr\.ee/i.test(u));
@@ -348,7 +368,8 @@ export function createServer({ wa }) {
   r.get('/ext/photos', (req, res) => {
     // Mercado Livre entra também: a página do produto só mostra a foto para um navegador de verdade,
     // então a extensão abre o produto numa aba em segundo plano (fecha assim que lê a foto)
-    const items = db.prepare(`SELECT id, product_url url, store FROM offers WHERE product_url IS NOT NULL AND image_url IS NULL AND image_path IS NULL AND store != 'amazon' AND status IN ('ok','sem_afiliacao')
+    const items = db.prepare(`SELECT id, product_url url, store FROM offers WHERE product_url IS NOT NULL AND image_path IS NULL AND store != 'amazon' AND status IN ('ok','sem_afiliacao')
+        AND (image_url IS NULL OR store = 'magalu')
         AND created_at > ? AND COALESCE(photo_tries, 0) < 2 ORDER BY created_at DESC LIMIT 15`).all(Date.now() - 72 * 3600000);
     res.json({ items });
   });
@@ -357,6 +378,8 @@ export function createServer({ wa }) {
     db.prepare('UPDATE offers SET photo_tries = COALESCE(photo_tries, 0) + 1 WHERE id = ?').run(id);
     const img = bigImage(String(req.body.image || '').trim());
     if (/^https:\/\/[^\s"'<>]+$/.test(img)) db.prepare('UPDATE offers SET image_url = ? WHERE id = ? AND image_url IS NULL').run(img.slice(0, 600), id);
+    const local = saveExtImage(req.body.imageData);
+    if (local) db.prepare('UPDATE offers SET image_path = ?, photo_ok = 1 WHERE id = ?').run(local, id);
     res.json({ ok: true });
   });
   r.post('/ext/resolved', async (req, res) => {
@@ -364,7 +387,7 @@ export function createServer({ wa }) {
     // Sem oferta (aba Postagens): só o link travado → guarda na memória e acerta o Feed
     if (!id) {
       if (!req.body.url || !req.body.orig) return res.json({ ok: false, error: 'faltou o link' });
-      try { return res.json(await resolveOrig(req.body.orig, req.body.url)); } catch (e) { return res.json({ ok: false, error: e.message }); }
+      try { return res.json(await resolveOrig(req.body.orig, req.body.url, saveExtImage(req.body.imageData))); } catch (e) { return res.json({ ok: false, error: e.message }); }
     }
     db.prepare('UPDATE offers SET ext_tries = COALESCE(ext_tries, 0) + 1 WHERE id = ?').run(id);
     if (!req.body.url) return res.json({ ok: false });
@@ -379,6 +402,11 @@ export function createServer({ wa }) {
     }
     try {
       const o = await setOfferLink(id, req.body.url, req.body.image, 'link aberto pela extensão do Chrome');
+      const local = saveExtImage(req.body.imageData);
+      if (local) {
+        db.prepare('UPDATE offers SET image_path = ?, photo_ok = 1 WHERE id = ?').run(local, id);
+        if (req.body.orig) rememberLink(String(req.body.orig), String(req.body.url), o.store || detectStore(String(req.body.url)), `local:${local}`, 'link aberto pela extensão do Chrome');
+      }
       const inst = parseInstallments(String(req.body.installments || '').slice(0, 120));
       if (inst || req.body.pix) db.prepare('UPDATE offers SET installments = COALESCE(installments, ?), pix = MAX(COALESCE(pix,0), ?) WHERE id = ?').run(inst, req.body.pix ? 1 : 0, id);
       // Já converte para o seu link de afiliado: a oferta fica pronta para publicar

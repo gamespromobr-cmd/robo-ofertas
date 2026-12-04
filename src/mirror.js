@@ -1,13 +1,15 @@
 // Regras do espelhamento: recebe uma mensagem do grupo de origem e decide o que sai nos seus grupos.
 import { safeFetch } from './netguard.js';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { getConfig, addHistory, wasSeen, markSeen, saveOffer, expandTargets } from './store.js';
 import {
   extractUrls, hasBlockedWord, passesPriceFilter, handleMentions, applyReplacements, tidy, parsePrice,
 } from './text.js';
 import { convertLink, awinDomains, detectStore, isShortener, amazonAsin } from './links.js';
 import { amazonImage, rememberedFinal, linkEvents } from './feed.js';
-import { db as mdb } from './db.js';
+import { db as mdb, IMAGES_DIR } from './db.js';
 import { renderArt, renderCollage, renderCampaign } from './art.js';
 import { detectCampaign, splitMultiOffer, dropSoldOutCoupon, couponPostKind, isCouponLink } from './parse.js';
 import { fetchProductInfo } from './search.js';
@@ -255,8 +257,9 @@ async function storePhoto(built, idx = 0) {
     const code = (url.match(/\/p\/(MLB\d{5,})/i) || url.match(/\b(MLB-?\d{6,})/i) || url.match(/\/dp\/([A-Z0-9]{10})/i)
       || (/magazine(luiza|voce)/i.test(url) && url.match(/\/p\/([a-z0-9]{6,})\//i)) || [])[1];
     if (code) {
-      const row = mdb.prepare(`SELECT image_url FROM offers WHERE image_url IS NOT NULL AND (photo_ok = 1 OR image_url NOT LIKE '%images/P/%')
-          AND product_url LIKE ? ORDER BY created_at DESC LIMIT 1`).get(`%${code.replace('-', '')}%`);
+      const row = mdb.prepare(`SELECT image_url, image_path FROM offers WHERE (image_path IS NOT NULL OR (image_url IS NOT NULL AND (photo_ok = 1 OR image_url NOT LIKE '%images/P/%')))
+          AND product_url LIKE ? ORDER BY (image_path IS NOT NULL) DESC, created_at DESC LIMIT 1`).get(`%${code.replace('-', '')}%`);
+      if (row?.image_path) return `local:${row.image_path}`;
       if (row?.image_url) return row.image_url;
     }
   } catch { /* segue */ }
@@ -491,8 +494,9 @@ export class Mirrorer {
             if (u && !fotos.includes(u)) fotos.push(u);
           }
         }
+        const asOffer = (u, extra = {}) => (String(u).startsWith('local:') ? { image_path: u.slice(6), ...extra } : { image_url: u, ...extra });
         if (fotos.length > 1) {
-          const buf = await renderCollage(fotos.map((u, i) => ({ id: 'esp' + i, image_url: u })), { format: 'whatsapp', minPrice: minPriceInText(text) });
+          const buf = await renderCollage(fotos.map((u, i) => asOffer(u, { id: 'esp' + i })), { format: 'whatsapp', minPrice: minPriceInText(text), requireImage: true });
           if (buf?.length > 3000) media = { type: 'image', buffer: buf };
         }
         const imgUrl = media ? null : fotos[0] || await storePhoto(built);
@@ -500,13 +504,15 @@ export class Mirrorer {
           let buf = null;
           if (imgCfg.mode === 'arte') {
             try {
-              buf = await renderArt({ id: 'esp', title: built.title, price: built.price, store: built.links[0].store, image_url: imgUrl },
+              buf = await renderArt(asOffer(imgUrl, { id: 'esp', title: built.title, price: built.price, store: built.links[0].store, requireImage: true }),
                 { template: imgCfg.template || 'cabecalho', format: 'whatsapp', watermark: !!imgCfg.watermark });
             } catch (e) { console.error('[mirror] arte falhou:', e.message); }
           }
-          if (!buf) {
+          if (!buf && String(imgUrl).startsWith('local:')) {
+            try { buf = fs.readFileSync(path.join(IMAGES_DIR, path.basename(imgUrl.slice(6)))); } catch { buf = null; }
+          } else if (!buf) {
             const r = await safeFetch(imgUrl, { signal: AbortSignal.timeout(15000) });
-            buf = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+            buf = r.ok && /^image\//.test(r.headers.get('content-type') || 'image/') ? Buffer.from(await r.arrayBuffer()) : null;
           }
           if (buf && buf.length > 3000) media = { type: 'image', buffer: buf };
         }

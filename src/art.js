@@ -124,6 +124,7 @@ export async function renderArt(offer, { template = 'noite', format = 'whatsapp'
   const ctx = c.getContext('2d');
   const { LOGO, SYMBOL } = await logos();
   const img = await productImage(offer);
+  if (!img && offer.requireImage) return null;
 
   ctx.fillStyle = t.bg;
   ctx.fillRect(0, 0, W, H);
@@ -405,10 +406,12 @@ async function renderHeaderPhoto(offer, { format = 'whatsapp' } = {}) {
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, W, H);
+  const img = await productImage(offer);
+  // Sem a foto do produto não monta arte (sairia só o cabeçalho, "sem foto")
+  if (!img && offer.requireImage) return null;
   const header = await headerImage();
   const hh = Math.min(H * 0.32, (header.height / header.width) * W);
   ctx.drawImage(header, 0, 0, W, hh);
-  const img = await productImage(offer);
   const photoBottom = ig ? 1340 : H - 50;
   if (img) drawContain(ctx, img, 60, hh + 40, W - 120, photoBottom - hh - 60, 3);
   if (ig) {
@@ -430,7 +433,8 @@ async function renderHeaderPhoto(offer, { format = 'whatsapp' } = {}) {
 }
 
 // ---------------- Colagem para listas (várias ofertas numa mensagem) ----------------
-export async function renderCollage(offers, { format = 'whatsapp', minPrice } = {}) {
+export async function renderCollage(offers, opts = {}) {
+  const { format = 'whatsapp', minPrice } = opts;
   const W = 1080;
   const H = format === 'instagram' ? 1920 : 1080;
   const c = createCanvas(W, H);
@@ -454,6 +458,7 @@ export async function renderCollage(offers, { format = 'whatsapp', minPrice } = 
   const top = hh + 30;
   const areaH = H - top - 30;
   const n = imgs.length;
+  if (!n && opts?.requireImage) return null;
   if (!n) return c.toBuffer('image/png');
   // Até 3 fotos: lado a lado numa linha só (bem grandes). 4: 2x2. 5 e 6: 3 por linha.
   const cols = n <= 3 ? n : n === 4 ? 2 : 3;

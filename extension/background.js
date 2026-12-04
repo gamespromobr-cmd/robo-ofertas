@@ -18,7 +18,23 @@ let running = false;
 let pending = []; // [{ id, url, title, price, store }]
 const watched = new Map(); // tabId -> item (aba aberta por você num link travado)
 
-const settings = async () => ({ auto: false, syncSession: false, closeTab: true, mlTabs: true, photos: true, ...(await chrome.storage.local.get(['auto', 'syncSession', 'closeTab', 'mlTabs', 'photos'])) });
+const settings = async () => ({ auto: false, autoMagalu: true, syncSession: false, closeTab: true, mlTabs: true, photos: true, ...(await chrome.storage.local.get(['auto', 'autoMagalu', 'syncSession', 'closeTab', 'mlTabs', 'photos'])) });
+
+// Baixa a foto aqui no seu navegador e manda a imagem pronta para o robô (a Magalu bloqueia o servidor de baixar a foto)
+async function imageData(url) {
+  try {
+    if (!/^https:/.test(url || '')) return '';
+    const r = await fetch(url);
+    if (!r.ok) return '';
+    const blob = await r.blob();
+    if (!/^image\//.test(blob.type) || blob.size < 4000 || blob.size > 3.5 * 1024 * 1024) return '';
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:${blob.type};base64,${btoa(bin)}`;
+  } catch { return ''; }
+}
+const needsData = (u) => /magazineluiza|magazinevoce|maga\.lu|mlcdn\.com\.br/i.test(u || '');
 
 // 3.2: quem vinha das versões antigas tinha o automático ligado. Desliga uma vez; você liga de novo se quiser.
 chrome.runtime.onInstalled.addListener(async () => {
@@ -65,6 +81,11 @@ async function tick(force = false) {
       const { items = [] } = await api('pending');
       for (const it of items.slice(0, MAX_POR_RODADA)) await resolveMinimized(it);
       await refreshList();
+    } else if (s.autoMagalu !== false) {
+      // Magalu: resolve sozinho os links travados (até 3 por minuto), mesmo com a correção automática desligada
+      const { items = [] } = await api('pending?store=magalu');
+      for (const it of items.slice(0, 3)) await resolveMinimized(it);
+      if (items.length) await refreshList();
     }
     // Fotos que faltam (Magalu e outras lojas que bloqueiam o servidor): só lê a página por trás,
     // sem abrir aba nenhuma e sem mexer em link. Fica ligado mesmo com a correção automática desligada.
@@ -189,6 +210,9 @@ async function resolveMinimized(it) {
   } finally {
     if (win) chrome.windows.remove(win.id).catch(() => {});
   }
+  if (result.image) result.image = result.image.replace(/(a-static\.mlcdn\.com\.br\/)\d+x\d+\//, '$11500x1500/');
+  if (result.image && needsData(result.url || result.image)) result.imageData = await imageData(result.image);
+  result.orig = it.url;
   await api('resolved', result).catch(() => {});
 }
 function waitForStore(tabId, ms) {
@@ -237,7 +261,8 @@ async function photoOne(f) {
     // Magalu: a foto do og:image vem pequena (470x352); pede a grande
     image = image.replace(/(a-static\.mlcdn\.com\.br\/)\d+x\d+\//, '$11500x1500/');
   } catch (e) { console.warn('[robo] foto', f.url, e.message); }
-  await api('photo', { id: f.id, image }).catch(() => {});
+  const data = image && (f.store === 'magalu' || needsData(f.url)) ? await imageData(image) : '';
+  await api('photo', { id: f.id, image, imageData: data }).catch(() => {});
 }
 
 // ---------- Sessão do ML e da Amazon (opcional, desligado por padrão) ----------
@@ -325,6 +350,8 @@ async function quickResolve(item) {
       if (m && /^https:/.test(m[1])) extra.image = m[1].replace(/&amp;/g, '&');
     } catch { /* segue sem */ }
   }
-  const r = await api('resolved', { id: item.id, orig: item.url, url: finalUrl, image: extra.image || '', installments: extra.installments, pix: extra.pix });
+  if (extra.image) extra.image = extra.image.replace(/(a-static\.mlcdn\.com\.br\/)\d+x\d+\//, '$11500x1500/');
+  const imgData = extra.image && needsData(finalUrl) ? await imageData(extra.image) : '';
+  const r = await api('resolved', { id: item.id, orig: item.url, url: finalUrl, image: extra.image || '', imageData: imgData, installments: extra.installments, pix: extra.pix });
   return r.ok ? { ok: true, status: r.status } : { error: r.error || 'o robô não aceitou o link' };
 }

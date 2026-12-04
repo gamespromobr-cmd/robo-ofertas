@@ -15,7 +15,7 @@ document.querySelectorAll('nav button').forEach((b) => (b.onclick = () => openTa
 $('#gear').onclick = () => $('#settings').classList.toggle('on');
 
 // ---------- Ajustes e links travados ----------
-const KEYS = ['auto', 'closeTab', 'syncSession', 'mlTabs'];
+const KEYS = ['auto', 'autoMagalu', 'closeTab', 'syncSession', 'mlTabs'];
 function load() {
   chrome.runtime.sendMessage({ type: 'list' }, (r) => {
     const items = Array.isArray(r?.items) ? r.items : [];
