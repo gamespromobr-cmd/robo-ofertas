@@ -65,6 +65,23 @@ async function setOfferLink(id, rawUrl, rawImage, note) {
   return db.prepare('SELECT * FROM offers WHERE id = ?').get(id);
 }
 
+// Link travado resolvido fora de uma oferta (aba Postagens): guarda na memória (a mensagem do espelho sai sozinha)
+// e acerta as ofertas do Feed que têm esse mesmo link travado
+async function resolveOrig(rawOrig, rawUrl) {
+  const orig = String(rawOrig || '').trim();
+  let url = String(rawUrl || '').trim();
+  if (!/^https?:\/\//.test(orig) || !/^https?:\/\//.test(url)) throw new Error('link inválido');
+  const cfg = getConfig();
+  const awinMap = await awinDomains(cfg.credentials.awin);
+  let store = detectStore(url, new Set(awinMap.keys()));
+  if (!store || isShortener(url)) { url = await expandUrl(url); store = detectStore(url, new Set(awinMap.keys())); }
+  if (!store) throw new Error('o link não abriu uma loja suportada');
+  const offers = db.prepare('SELECT id FROM offers WHERE original_url LIKE ? AND created_at > ?').all(`%${orig.replace(/^https?:\/\//, '')}%`, Date.now() - 3 * 86400000);
+  for (const o of offers) { try { await setOfferLink(o.id, url, null, 'link resolvido na aba Postagens'); } catch { /* segue */ } }
+  rememberLink(orig, url, store, null, 'link resolvido na aba Postagens');
+  return { ok: true, status: 'ok', store, offers: offers.length };
+}
+
 export function createServer({ wa }) {
   const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
   const readAuth = () => { try { return JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8')); } catch { return null; } };
@@ -344,6 +361,11 @@ export function createServer({ wa }) {
   });
   r.post('/ext/resolved', async (req, res) => {
     const id = Number(req.body.id);
+    // Sem oferta (aba Postagens): só o link travado → guarda na memória e acerta o Feed
+    if (!id) {
+      if (!req.body.url || !req.body.orig) return res.json({ ok: false, error: 'faltou o link' });
+      try { return res.json(await resolveOrig(req.body.orig, req.body.url)); } catch (e) { return res.json({ ok: false, error: e.message }); }
+    }
     db.prepare('UPDATE offers SET ext_tries = COALESCE(ext_tries, 0) + 1 WHERE id = ?').run(id);
     if (!req.body.url) return res.json({ ok: false });
     // Campanha: cada link travado dela é guardado na memória (na hora de publicar, vira o seu link)
@@ -841,20 +863,7 @@ export function createServer({ wa }) {
   r.get('/api/history', h(() => getHistory().slice(0, 200)));
   // Resolver um link travado direto da aba Postagens: guarda na memória (a mensagem do espelho sai sozinha)
   // e acerta as ofertas do Feed que têm esse mesmo link travado
-  r.post('/api/posts/resolve', h(async (req) => {
-    const orig = String(req.body.orig || '').trim();
-    let url = String(req.body.url || '').trim();
-    if (!/^https?:\/\//.test(orig) || !/^https?:\/\//.test(url)) throw new Error('cole um link começando com http');
-    const cfg = getConfig();
-    const awinMap = await awinDomains(cfg.credentials.awin);
-    let store = detectStore(url, new Set(awinMap.keys()));
-    if (!store || isShortener(url)) { url = await expandUrl(url); store = detectStore(url, new Set(awinMap.keys())); }
-    if (!store) throw new Error('esse link não é de uma loja suportada');
-    const offers = db.prepare('SELECT id FROM offers WHERE original_url LIKE ? AND created_at > ?').all(`%${orig.replace(/^https?:\/\//, '')}%`, Date.now() - 3 * 86400000);
-    for (const o of offers) { try { await setOfferLink(o.id, url, null, 'link colado na aba Postagens'); } catch { /* segue */ } }
-    rememberLink(orig, url, store, null, 'link colado na aba Postagens');
-    return { ok: true, store, offers: offers.length };
-  }));
+  r.post('/api/posts/resolve', h(async (req) => resolveOrig(req.body.orig, req.body.url)));
 
   // Postagens: o que chegou dos grupos de origem e o que aconteceu com cada mensagem
   r.get('/api/posts', h((req) => listPosts({ status: req.query.status, source: req.query.source, q: req.query.q, hours: req.query.hours, limit: req.query.limit })));

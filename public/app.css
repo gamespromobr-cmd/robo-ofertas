@@ -108,3 +108,37 @@ nav a .badge:empty{display:none}
 .novo-tag{position:absolute;z-index:3;top:8px;left:50%;transform:translateX(-50%);background:var(--accent);color:var(--bg);font-weight:800;font-size:11px;padding:2px 8px;border-radius:99px}
 .filters{grid-template-columns:repeat(3,1fr)}
 @media (max-width:800px){.filters{grid-template-columns:1fr 1fr}}
+
+/* ---------- Postagens ---------- */
+.pp-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:16px}
+.pp-stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;cursor:pointer;transition:border-color .15s}
+.pp-stat:hover,.pp-stat.on{border-color:var(--accent)}
+.pp-stat b{display:block;font-size:28px;line-height:1.1;margin-top:4px}
+.pp-stat span{color:var(--muted);font-size:12.5px;text-transform:uppercase;letter-spacing:.05em}
+.pp-stat.ok b{color:var(--ok)}.pp-stat.warn b{color:var(--warn)}.pp-stat.bad b{color:var(--bad)}
+.pp-bar{display:grid;grid-template-columns:180px 260px 1fr;gap:10px;margin-bottom:18px}
+.pp-bar select,.pp-bar input{width:100%;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:inherit}
+@media(max-width:800px){.pp-bar{grid-template-columns:1fr}}
+.pp-item{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:14px;margin-bottom:14px;overflow:hidden}
+.pp-item.st-enviada{border-left-color:var(--ok)}.pp-item.st-aguardando,.pp-item.st-liberada{border-left-color:var(--warn)}
+.pp-item.st-ignorada{border-left-color:#4a5878}.pp-item.st-erro{border-left-color:var(--bad)}
+.pp-head{display:flex;align-items:center;gap:12px;padding:14px 18px;flex-wrap:wrap}
+.pp-head .grp{font-weight:700;font-size:15px}
+.pp-head .when{color:var(--muted);margin-left:auto;font-size:13px}
+.pp-pill{font-size:12.5px;font-weight:700;padding:5px 12px;border-radius:99px;background:#1e2a44}
+.pp-pill.enviada{background:#0f3328;color:var(--ok)}.pp-pill.aguardando,.pp-pill.liberada{background:#3a2e0c;color:var(--warn)}
+.pp-pill.ignorada{background:#1e2a44;color:#b6c2d9}.pp-pill.erro{background:#3b1d24;color:var(--bad)}
+.pp-title{padding:0 18px 10px;font-size:15px;font-weight:600}
+.pp-reason{margin:0 18px 14px;padding:10px 14px;background:var(--card2);border-radius:10px;color:#c5d0e3;font-size:13.5px}
+.pp-locked{border-top:1px solid var(--line);padding:14px 18px;display:grid;gap:10px}
+.pp-locked .hint{color:var(--muted);font-size:13px}
+.pp-link{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.pp-link .u{flex:1;min-width:180px;color:#c5d0e3;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pp-link .btn{padding:9px 16px;font-size:13.5px}
+.pp-foot{border-top:1px solid var(--line);padding:12px 18px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.pp-cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:0 18px 16px}
+@media(max-width:800px){.pp-cols{grid-template-columns:1fr}}
+.pp-cols h4{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.pp-cols pre{white-space:pre-wrap;font:inherit;font-size:13.5px;margin:0;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:12px;max-height:320px;overflow:auto}
+.pp-steps{padding:0 18px 16px;color:var(--muted);font-size:12.5px;line-height:1.8}
+.pp-src table td,.pp-src table th{padding:10px 12px}
