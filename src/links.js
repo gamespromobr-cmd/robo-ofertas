@@ -159,16 +159,23 @@ export async function magaluParams(cred) {
   if (!sample) return null;
   if (magaluParamsCache.has(sample)) return magaluParamsCache.get(sample);
   let final = sample;
-  if (!/[?&](partner_id|promoter_id|utm_source|tag)=/i.test(sample)) {
+  const hasStore = !!String(cred.store || '').trim();
+  if (!/[?&](partner_id|promoter_id|utm_source|tag)=/i.test(sample) && !/magazinevoce\.com\.br\/magazine/i.test(sample)) {
+    // Com a sua loja (magazinevoce.com.br/magazineSEUNOME) cadastrada, não precisa abrir nada: o link vai pela loja.
+    // A Magalu bloqueia robôs, então abrir o link de exemplo falhava e NENHUM link da Magalu era convertido.
+    if (hasStore) { magaluParamsCache.set(sample, null); return null; }
     try { final = await expandUrl(sample); } catch (e) {
-      throw new Error(`não consegui abrir o seu link do Parceiro Magalu (${e.message}): abra ele no navegador e cole em Programas de Afiliado o endereço completo da barra`);
+      throw new Error(`não consegui abrir o seu link do Parceiro Magalu (${e.message}): cadastre a sua loja (magazinevoce.com.br/magazineSEUNOME) em Programas de Afiliado`);
     }
   }
   const u = new URL(final);
   const params = new URLSearchParams();
   for (const [k, v] of u.searchParams) if (!/^(srsltid|gclid|fbclid|_ga|seller_id|sku)$/i.test(k)) params.set(k, v);
   const out = { host: u.hostname, params: params.toString(), store: (u.pathname.match(/^\/(magazine[^/]+)/i) || [])[1] || null };
-  if (!out.params && !out.store) throw new Error('o link do Parceiro Magalu não trouxe a sua identificação: cole o link completo que abre no navegador');
+  if (!out.params && !out.store) {
+    if (hasStore) { magaluParamsCache.set(sample, null); return null; }
+    throw new Error('o link do Parceiro Magalu não trouxe a sua identificação: cole o link completo que abre no navegador');
+  }
   magaluParamsCache.set(sample, out);
   return out;
 }

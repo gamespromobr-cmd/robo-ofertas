@@ -214,7 +214,8 @@ async function storePhoto(built, idx = 0) {
   let imgUrl = null;
   // Já tem foto desse produto no Feed (veio de outro grupo, da lista do ML, da extensão...)? Usa ela.
   try {
-    const code = (url.match(/\/p\/(MLB\d{5,})/i) || url.match(/\b(MLB-?\d{6,})/i) || url.match(/\/dp\/([A-Z0-9]{10})/i) || [])[1];
+    const code = (url.match(/\/p\/(MLB\d{5,})/i) || url.match(/\b(MLB-?\d{6,})/i) || url.match(/\/dp\/([A-Z0-9]{10})/i)
+      || (/magazine(luiza|voce)/i.test(url) && url.match(/\/p\/([a-z0-9]{6,})\//i)) || [])[1];
     if (code) {
       const row = mdb.prepare(`SELECT image_url FROM offers WHERE image_url IS NOT NULL AND (photo_ok = 1 OR image_url NOT LIKE '%images/P/%')
           AND product_url LIKE ? ORDER BY created_at DESC LIMIT 1`).get(`%${code.replace('-', '')}%`);
