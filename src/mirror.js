@@ -247,6 +247,46 @@ function stripUrls(text) {
 }
 
 // ---------------- Processamento em tempo real ----------------
+// ---- Postagens: uma linha por mensagem copiada dos grupos de origem, com o que aconteceu com ela ----
+mdb.exec(`CREATE TABLE IF NOT EXISTS mirror_posts (
+  id INTEGER PRIMARY KEY, key TEXT UNIQUE, at INTEGER, updated_at INTEGER, mirror TEXT, source TEXT,
+  status TEXT, reason TEXT, text TEXT, out_text TEXT, targets TEXT, links TEXT, steps TEXT)`);
+mdb.exec('CREATE INDEX IF NOT EXISTS mirror_posts_at ON mirror_posts(at)');
+const postKey = (source, text) => crypto.createHash('sha1').update(`${source || ''}|${String(text || '').replace(/\s+/g, ' ').trim().slice(0, 600)}`).digest('hex');
+export function trackPost({ source, text, mirror, status, reason, out, targets, links, target }) {
+  try {
+    const key = postKey(source, text);
+    const now = Date.now();
+    const old = mdb.prepare('SELECT * FROM mirror_posts WHERE key = ?').get(key);
+    const step = { at: now, status, reason: reason || '', target: target || '' };
+    if (!old) {
+      mdb.prepare(`INSERT INTO mirror_posts (key, at, updated_at, mirror, source, status, reason, text, out_text, targets, links, steps)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(key, now, now, mirror || '', source || '', status, reason || '', String(text || '').slice(0, 2000),
+        out ? String(out).slice(0, 2000) : null, JSON.stringify(targets || []), JSON.stringify((links || []).map((l) => ({ store: l.store, to: l.to }))), JSON.stringify([step]));
+      return;
+    }
+    const steps = JSON.parse(old.steps || '[]').concat(step).slice(-12);
+    // Enviada é o fim: um "ignorada" depois (outro destino, repetido) não apaga que ela foi enviada
+    const keep = old.status === 'enviada' && status !== 'enviada';
+    mdb.prepare(`UPDATE mirror_posts SET updated_at = ?, status = ?, reason = ?, out_text = COALESCE(?, out_text), targets = ?, links = COALESCE(?, links), steps = ? WHERE id = ?`)
+      .run(now, keep ? old.status : status, keep ? old.reason : (reason || ''), out ? String(out).slice(0, 2000) : null,
+        JSON.stringify([...new Set([...JSON.parse(old.targets || '[]'), ...(targets || [])])]), links ? JSON.stringify(links.map((l) => ({ store: l.store, to: l.to }))) : null, JSON.stringify(steps), old.id);
+  } catch (e) { console.error('[postagens]', e.message); }
+}
+export function listPosts({ status = '', source = '', q = '', hours = 24, limit = 300 } = {}) {
+  const where = ['at > ?'];
+  const args = [Date.now() - Number(hours || 24) * 3600000];
+  if (status === 'nao_enviada') where.push("status != 'enviada'");
+  else if (status) { where.push('status = ?'); args.push(status); }
+  if (source) { where.push('source = ?'); args.push(source); }
+  if (q) { where.push('(text LIKE ? OR out_text LIKE ?)'); args.push(`%${q}%`, `%${q}%`); }
+  const rows = mdb.prepare(`SELECT * FROM mirror_posts WHERE ${where.join(' AND ')} ORDER BY at DESC LIMIT ?`).all(...args, Math.min(Number(limit) || 300, 1000));
+  const counts = Object.fromEntries(mdb.prepare('SELECT status, COUNT(*) n FROM mirror_posts WHERE at > ? GROUP BY status').all(args[0]).map((r) => [r.status, r.n]));
+  const bySource = mdb.prepare("SELECT source, COUNT(*) n, SUM(status = 'enviada') sent FROM mirror_posts WHERE at > ? GROUP BY source").all(args[0]);
+  mdb.prepare('DELETE FROM mirror_posts WHERE at < ?').run(Date.now() - 15 * 86400000);
+  return { rows: rows.map((r) => ({ ...r, targets: JSON.parse(r.targets || '[]'), links: JSON.parse(r.links || '[]'), steps: JSON.parse(r.steps || '[]') })), counts, bySource };
+}
+
 export class Mirrorer {
   constructor({ sendToGroup }) {
     this.sendToGroup = sendToGroup; // async (jid, { text, image, video, linkPreview })
@@ -269,6 +309,7 @@ export class Mirrorer {
       if (!mirror) continue;
       if (Date.now() - w.created_at > 30 * 60000) {
         addHistory({ mirror: mirror.name, status: 'ignorada', reason: 'sem foto depois de 30 min: não foi para o grupo', preview: w.text.slice(0, 120) });
+        trackPost({ source: w.source, text: w.text, mirror: mirror.name, status: 'ignorada', reason: 'sem foto depois de 30 min: não foi para o grupo' });
         continue;
       }
       this.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: w.text, getMedia: null, mediaType: null, source: w.source, photoWait: { created: w.created_at, tries: (w.tries || 0) + 1 } });
@@ -288,6 +329,7 @@ export class Mirrorer {
       mdb.prepare('DELETE FROM mirror_waiting WHERE id = ?').run(w.id);
       if (!mirror) continue;
       addHistory({ mirror: mirror.name, status: 'liberada', reason: 'links travados resolvidos: indo para a fila', preview: w.text.slice(0, 120) });
+      trackPost({ source: w.source, text: w.text, mirror: mirror.name, status: 'liberada', reason: 'links travados resolvidos: indo para o grupo' });
       this.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: w.text, getMedia: null, mediaType: null, source: w.source });
     }
   }
@@ -299,6 +341,7 @@ export class Mirrorer {
       const m = { ...DEFAULT_MIRROR, ...mirror };
       if (!nowInWindow(m.window)) {
         addHistory({ mirror: m.name, status: 'ignorada', reason: 'fora do horário', preview: text?.slice(0, 120) });
+        trackPost({ source, text, mirror: m.name, status: 'ignorada', reason: 'fora do horário do espelhamento' });
         continue;
       }
       // A imagem da prévia de link do grupo de origem tem a faixa/QR deles: não repassa (usa a foto da loja)
@@ -317,7 +360,10 @@ export class Mirrorer {
         st.lastSentAt = Date.now();
         this.enqueue(item);
       } else {
-        if (st.latest) addHistory({ mirror: m.name, status: 'ignorada', reason: 'substituída por oferta mais nova (intervalo)', preview: st.latest.text?.slice(0, 120) });
+        if (st.latest) {
+          addHistory({ mirror: m.name, status: 'ignorada', reason: 'substituída por oferta mais nova (intervalo)', preview: st.latest.text?.slice(0, 120) });
+          trackPost({ source: st.latest.source, text: st.latest.text, mirror: m.name, status: 'ignorada', reason: 'substituída por oferta mais nova (intervalo entre posts)' });
+        }
         st.latest = item;
         if (!st.timer) {
           st.timer = setTimeout(() => {
@@ -348,6 +394,7 @@ export class Mirrorer {
     const cupomKind = couponPostKind(text) || (detectCampaign(text)?.coupons?.length ? 'novo' : null);
     if (cupomKind && !(cfg.couponGroups || []).includes(source)) {
       addHistory({ mirror: m.name, status: 'ignorada', reason: 'post de cupom de um grupo sem "Copiar textos de cupom" (WhatsApp e Grupos)', preview });
+      trackPost({ source, text, mirror: m.name, status: 'ignorada', reason: 'post de cupom de um grupo sem "Copiar textos de cupom"' });
       return;
     }
     let built;
@@ -358,6 +405,7 @@ export class Mirrorer {
     }
     if (!built.ok) {
       addHistory({ mirror: m.name, status: built.waiting ? 'aguardando' : 'ignorada', reason: built.reason, preview });
+      trackPost({ source, text, mirror: m.name, status: built.waiting ? 'aguardando' : 'ignorada', reason: built.reason });
       if (built.waiting) mdb.prepare('INSERT INTO mirror_waiting (created_at, mirror_id, source, text) VALUES (?, ?, ?, ?)').run(Date.now(), String(m.id), source || '', text);
       return;
     }
@@ -429,6 +477,7 @@ export class Mirrorer {
       const created = photoWait?.created || Date.now();
       mdb.prepare("INSERT INTO mirror_waiting (created_at, mirror_id, source, text, kind, tries) VALUES (?, ?, ?, ?, 'foto', ?)").run(created, String(m.id), source || '', text, photoWait?.tries || 0);
       if (!photoWait) addHistory({ mirror: m.name, status: 'aguardando', reason: 'sem foto ainda: espera até 30 min e sai assim que a foto chegar', preview });
+      if (!photoWait) trackPost({ source, text, mirror: m.name, status: 'aguardando', reason: 'sem foto ainda: espera até 30 min e sai assim que a foto chegar', out: built.text });
       return;
     }
 
@@ -437,15 +486,18 @@ export class Mirrorer {
     for (const target of expandTargets(m.targets)) {
       if (m.noRepeatProduct && built.productKeys.length && built.productKeys.every((k) => wasSeen(`p|${target}|${k}`))) {
         addHistory({ mirror: m.name, status: 'ignorada', reason: `produto já enviado nas últimas 24h`, preview, target });
+        trackPost({ source, text, mirror: m.name, status: 'ignorada', reason: 'produto já enviado nas últimas 24h', target });
         continue;
       }
       // Mesma oferta vinda de dois grupos de origem (título igual) em até 6h: sai uma vez só
       if (m.noRepeatProduct && titleSeenKey.length >= 12 && wasSeen(`t|${target}|${titleSeenKey}`, 6 * 3600000)) {
         addHistory({ mirror: m.name, status: 'ignorada', reason: 'mesma oferta (mesmo título) já enviada nas últimas 6h', preview, target });
+        trackPost({ source, text, mirror: m.name, status: 'ignorada', reason: 'mesma oferta (mesmo título) já enviada nas últimas 6h', target });
         continue;
       }
       if (m.noRepeatPhoto && imageHash && wasSeen(`i|${target}|${imageHash}`)) {
         addHistory({ mirror: m.name, status: 'ignorada', reason: 'mesma foto já enviada nas últimas 24h', preview, target });
+        trackPost({ source, text, mirror: m.name, status: 'ignorada', reason: 'mesma foto já enviada nas últimas 24h', target });
         continue;
       }
       const payload = { text: built.text, linkPreview: m.linkPreview };
@@ -459,6 +511,7 @@ export class Mirrorer {
         sentTo.push(target);
       } catch (e) {
         addHistory({ mirror: m.name, status: 'erro', reason: `falha ao enviar: ${e.message}`, preview, target });
+        trackPost({ source, text, mirror: m.name, status: 'erro', reason: `falha ao enviar: ${e.message}`, target });
       }
       const { minDelaySec = 4, maxDelaySec = 9 } = cfg.sending || {};
       const wait = (Number(minDelaySec) + Math.random() * Math.max(0, Number(maxDelaySec) - Number(minDelaySec))) * 1000;
@@ -473,6 +526,7 @@ export class Mirrorer {
         }
       } catch { /* só marcação */ }
       addHistory({ mirror: m.name, status: 'enviada', preview: built.text.slice(0, 200), links: built.links, targets: sentTo });
+      trackPost({ source, text, mirror: m.name, status: 'enviada', reason: '', out: built.text, targets: sentTo, links: built.links });
     }
   }
 }

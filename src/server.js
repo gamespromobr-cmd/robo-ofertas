@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getConfig, saveConfig, getHistory, getOffer } from './store.js';
-import { buildOffer, DEFAULT_MIRROR } from './mirror.js';
+import { buildOffer, DEFAULT_MIRROR, listPosts } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener, blockedHosts } from './links.js';
 import { db, IMAGES_DIR, logEvent } from './db.js';
 import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto, crossMatch, rememberLink } from './feed.js';
@@ -812,6 +812,8 @@ export function createServer({ wa }) {
     return out;
   }));
   r.get('/api/history', h(() => getHistory().slice(0, 200)));
+  // Postagens: o que chegou dos grupos de origem e o que aconteceu com cada mensagem
+  r.get('/api/posts', h((req) => listPosts({ status: req.query.status, source: req.query.source, q: req.query.q, hours: req.query.hours, limit: req.query.limit })));
   r.get('/api/log', h(() => db.prepare('SELECT * FROM log ORDER BY id DESC LIMIT 100').all()));
 
   if (BASE) {

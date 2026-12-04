@@ -11,6 +11,7 @@ const NAV = [
   ['mensagem', '✉', 'Enviar Mensagem'],
   ['divulgador', '⚡', 'Divulgador Automático'],
   ['espelhamento', '⇄', 'Espelhamento'],
+  ['postagens', '☷', 'Postagens'],
   ['fila', '☰', 'Fila de Envios'],
   ['§', 'Configurações'],
   ['whatsapp', '◉', 'WhatsApp e Grupos'],
@@ -1100,7 +1101,61 @@ async function convert() {
 }
 
 // ---------- Roteador ----------
-const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
+// ---------- Postagens: o que veio dos grupos de origem e se foi ou não para o seu grupo ----------
+let postsQ = { hours: 24, status: '', source: '', q: '' };
+const POST_ST = { enviada: ['enviada', 'ok', '✔'], aguardando: ['aguardando', 'warn', '⏳'], liberada: ['liberada', 'info', '→'], ignorada: ['não foi', '', '✕'], erro: ['erro', 'bad', '!'] };
+function postsApply() {
+  postsQ = { hours: $('#pq-h').value, status: postsQ.status, source: $('#pq-src').value, q: $('#pq-q').value.trim() };
+  render();
+}
+function postsStatus(st) { postsQ.status = st; render(); }
+async function pPostagens() {
+  const qs = new URLSearchParams(Object.entries(postsQ).filter(([, v]) => v !== '' && v != null)).toString();
+  const d = await api(`posts?${qs}`);
+  const c = d.counts || {};
+  const total = Object.values(c).reduce((a, b) => a + b, 0);
+  const notSent = total - (c.enviada || 0);
+  const chip = (st, label, n) => `<button class="btn sm ${postsQ.status === st ? '' : 'ghost'}" onclick="postsStatus('${st}')">${label}${n != null ? ` <b>${n}</b>` : ''}</button>`;
+  const srcOpts = [...new Set([...(d.bySource || []).map((x) => x.source), ...(S.cfg.mirrors || []).flatMap((m) => m.sources)])].filter((x) => x && !x.startsWith('list:'));
+  const firstLines = (t, n = 4) => esc(String(t || '').split('\n').filter((l) => l.trim()).slice(0, n).join('\n'));
+  const reasonTxt = (r) => r.status === 'enviada' ? `Enviada para ${(r.targets || []).map(groupName).join(', ') || 'seu grupo'}` : (r.reason || '');
+  const rows = (d.rows || []).map((r) => {
+    const st = POST_ST[r.status] || [r.status, '', '·'];
+    const travado = /travad/i.test(r.reason || '') && r.status === 'aguardando';
+    return `<div class="card post-row" style="padding:12px 14px;margin-bottom:8px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="tag ${st[1]}">${st[2]} ${st[0]}</span>
+        <b>${esc(groupName(r.source))}</b>
+        <span class="muted">${dt(r.at)}${r.updated_at - r.at > 60000 ? ` · atualizada ${ago(r.updated_at)}` : ''}</span>
+        ${(r.links || []).map((l) => `<span class="tag">${esc(store(l.store))}</span>`).join('')}
+      </div>
+      <div class="muted" style="margin:6px 0 4px">${esc(reasonTxt(r))}${travado ? ' · <a href="#feed" onclick="page=\'feed\'">resolver no Feed 🔓</a>' : ''}</div>
+      <details><summary class="muted" style="cursor:pointer">Mensagem do grupo de origem${r.out_text ? ' · e o que saiu no seu grupo' : ''}</summary>
+        <div style="display:grid;grid-template-columns:${r.out_text ? '1fr 1fr' : '1fr'};gap:10px;margin-top:8px">
+          <div><div class="muted" style="font-size:12px">Original (${esc(groupName(r.source))})</div><pre style="white-space:pre-wrap;font:inherit;font-size:13px;margin:4px 0">${esc(r.text || '')}</pre></div>
+          ${r.out_text ? `<div><div class="muted" style="font-size:12px">${r.status === 'enviada' ? 'Saiu no seu grupo' : 'Como sairia'}</div><pre style="white-space:pre-wrap;font:inherit;font-size:13px;margin:4px 0">${esc(r.out_text)}</pre></div>` : ''}
+        </div>
+        ${(r.steps || []).length > 1 ? `<div class="muted" style="font-size:12px;margin-top:6px">${r.steps.map((x) => `${new Date(x.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ${esc((POST_ST[x.status] || [x.status])[0])}${x.reason ? ` — ${esc(x.reason)}` : ''}`).join('<br>')}</div>` : ''}
+      </details>
+      ${r.out_text ? '' : `<pre class="muted" style="white-space:pre-wrap;font:inherit;font-size:12px;margin:0;max-height:4.5em;overflow:hidden">${firstLines(r.text, 3)}</pre>`}
+    </div>`;
+  }).join('');
+  const bySrc = (d.bySource || []).sort((a, b) => b.n - a.n).map((x) => `<tr><td>${esc(groupName(x.source))}</td><td>${x.n}</td><td>${x.sent || 0}</td><td>${x.n - (x.sent || 0)}</td><td>${x.n ? Math.round(((x.sent || 0) / x.n) * 100) : 0}%</td></tr>`).join('');
+  return `<div class="card"><p class="muted" style="margin:0">Cada mensagem que chega dos grupos de origem aparece aqui, com o que aconteceu: <b>enviada</b> para o seu grupo, <b>aguardando</b> (link travado ou foto) ou <b>não foi</b> (e o motivo). Começa a contar a partir desta versão do robô.</p></div>
+    <div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <select id="pq-h" onchange="postsApply()">${[[6, 'Últimas 6h'], [24, 'Últimas 24h'], [72, 'Últimos 3 dias'], [168, 'Últimos 7 dias']].map(([v, l]) => `<option value="${v}" ${String(postsQ.hours) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select id="pq-src" onchange="postsApply()"><option value="">Todos os grupos de origem</option>${srcOpts.map((j) => `<option value="${esc(j)}" ${postsQ.source === j ? 'selected' : ''}>${esc(groupName(j))}</option>`).join('')}</select>
+      <input id="pq-q" placeholder="Buscar no texto (ex.: PS5, Shopee)" value="${esc(postsQ.q)}" onkeydown="if(event.key==='Enter')postsApply()" style="flex:1;min-width:180px">
+      <button class="btn sm" onclick="postsApply()">Buscar</button>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+      ${chip('', 'Todas', total)}${chip('enviada', '✔ Enviadas', c.enviada || 0)}${chip('nao_enviada', '✕ Não foram', notSent)}${chip('aguardando', '⏳ Aguardando', c.aguardando || 0)}${chip('ignorada', 'Ignoradas', c.ignorada || 0)}${chip('erro', 'Erros', c.erro || 0)}
+    </div></div>
+    ${bySrc ? `<div class="card"><h3 style="margin-top:0">Por grupo de origem</h3><table class="tbl"><tr><th>Grupo</th><th>Chegaram</th><th>Enviadas</th><th>Não foram</th><th>Aproveitamento</th></tr>${bySrc}</table></div>` : ''}
+    ${rows || '<div class="card"><p class="muted">Nenhuma mensagem nesse filtro ainda.</p></div>'}`;
+}
+
+const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, postagens: pPostagens, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
 async function render() {
   const fn = PAGES[page] || pInicio;
   const nav = NAV.find((n) => n[0] === page) || (page === 'shopee' ? [0, 0, 'Feed de Ofertas · Shopee'] : NAV[0]);
