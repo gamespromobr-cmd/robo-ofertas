@@ -43,7 +43,7 @@ const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 
 const dt = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 // Foto da loja (direto do site da loja, sem guardar nada) tem prioridade; a miniatura do grupo é só reserva
 const imgOf = (o) => o.image_url || (o.image_path && (o.photo_ok || o.source !== 'grupo' || S.cfg.images?.groupPhoto === 'usar') ? `img/${o.image_path}` : '');
-const groupName = (jid) => S.state?.wa.groups.find((g) => g.jid === jid)?.subject || jid;
+const groupName = (jid) => S.state?.wa.groups.find((g) => g.jid === jid)?.subject || S.groupNames?.[jid] || (String(jid).endsWith('@g.us') ? 'grupo (carregando nome…)' : jid);
 
 async function api(path, body, method) {
   const r = await fetch('api/' + path, body !== undefined ? { method: method || 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : method ? { method } : {});
@@ -1186,6 +1186,7 @@ async function pPostagens() {
   const qs = new URLSearchParams(Object.entries(postsQ).filter(([, v]) => v !== '' && v != null)).toString();
   const d = await api(`posts?${qs}`);
   S.postsRows = d.rows || [];
+  S.groupNames = { ...(S.groupNames || {}), ...(d.names || {}) };
   const c = d.counts || {};
   const total = Object.values(c).reduce((a, b) => a + b, 0);
   const notSent = total - (c.enviada || 0);

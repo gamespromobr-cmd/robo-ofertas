@@ -866,7 +866,15 @@ export function createServer({ wa }) {
   r.post('/api/posts/resolve', h(async (req) => resolveOrig(req.body.orig, req.body.url)));
 
   // Postagens: o que chegou dos grupos de origem e o que aconteceu com cada mensagem
-  r.get('/api/posts', h((req) => listPosts({ status: req.query.status, source: req.query.source, q: req.query.q, hours: req.query.hours, limit: req.query.limit })));
+  r.get('/api/posts', h((req) => {
+    const d = listPosts({ status: req.query.status, source: req.query.source, q: req.query.q, hours: req.query.hours, limit: req.query.limit });
+    const names = {};
+    for (const jid of new Set([...d.rows.map((x) => x.source), ...d.rows.flatMap((x) => x.targets || []), ...d.bySource.map((x) => x.source)])) {
+      const g = wa.groups?.get?.(jid);
+      if (g?.subject) names[jid] = g.subject;
+    }
+    return { ...d, names };
+  }));
   r.get('/api/log', h(() => db.prepare('SELECT * FROM log ORDER BY id DESC LIMIT 100').all()));
 
   if (BASE) {
