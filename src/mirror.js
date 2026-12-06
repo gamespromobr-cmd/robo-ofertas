@@ -217,6 +217,20 @@ function firstTitle(t) {
 }
 
 // Foto da loja para a oferta espelhada (nunca a arte do grupo de origem)
+// Guarda a imagem original do post que fica aguardando (link travado / foto), para usar quando ele for liberado
+async function keepOriginal(getMedia, mediaType) {
+  if (mediaType !== 'image' || !getMedia) return null;
+  try {
+    const buf = await getMedia();
+    if (!buf || buf.length < 3000) return null;
+    const name = `orig-${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 20)}.jpg`;
+    const file = path.join(IMAGES_DIR, name);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, buf);
+    return name;
+  } catch { return null; }
+}
+const fromKept = (name) => (name && fs.existsSync(path.join(IMAGES_DIR, name)) ? { getMedia: async () => fs.readFileSync(path.join(IMAGES_DIR, name)), mediaType: 'image' } : { getMedia: null, mediaType: null });
+
 const nameCache = new Map();
 function shortName(t) {
   return String(t || '').replace(/\s+/g, ' ').replace(/^(jogo|game)\s+(eletr[oô]nico\s+)?(para\s+)?/i, '').replace(/\s*[-–|,]\s*(sony|nintendo|microsoft|playstation\s*\d?|ps[45]|xbox[^,]*|switch[^,]*)\s*$/i, '')
@@ -362,7 +376,7 @@ export class Mirrorer {
         trackPost({ source: w.source, text: w.text, mirror: mirror.name, status: 'ignorada', reason: 'sem foto depois de 30 min: não foi para o grupo' });
         continue;
       }
-      this.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: w.text, getMedia: null, mediaType: null, source: w.source, photoWait: { created: w.created_at, tries: (w.tries || 0) + 1 } });
+      this.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: w.text, ...fromKept(w.media_path), source: w.source, photoWait: { created: w.created_at, tries: (w.tries || 0) + 1, mediaPath: w.media_path } });
     }
   }
 
@@ -380,7 +394,7 @@ export class Mirrorer {
       if (!mirror) continue;
       addHistory({ mirror: mirror.name, status: 'liberada', reason: 'links travados resolvidos: indo para a fila', preview: w.text.slice(0, 120) });
       trackPost({ source: w.source, text: w.text, mirror: mirror.name, status: 'liberada', reason: 'links travados resolvidos: indo para o grupo' });
-      this.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: w.text, getMedia: null, mediaType: null, source: w.source });
+      this.enqueue({ m: { ...DEFAULT_MIRROR, ...mirror }, text: w.text, ...fromKept(w.media_path), source: w.source });
     }
   }
 
@@ -456,7 +470,7 @@ export class Mirrorer {
     if (!built.ok) {
       addHistory({ mirror: m.name, status: built.waiting ? 'aguardando' : 'ignorada', reason: built.reason, preview });
       trackPost({ source, text, mirror: m.name, status: built.waiting ? 'aguardando' : 'ignorada', reason: built.reason });
-      if (built.waiting) mdb.prepare('INSERT INTO mirror_waiting (created_at, mirror_id, source, text) VALUES (?, ?, ?, ?)').run(Date.now(), String(m.id), source || '', text);
+      if (built.waiting) mdb.prepare('INSERT INTO mirror_waiting (created_at, mirror_id, source, text, media_path) VALUES (?, ?, ?, ?, ?)').run(Date.now(), String(m.id), source || '', text, await keepOriginal(getMedia, mediaType));
       return;
     }
 
@@ -528,7 +542,7 @@ export class Mirrorer {
     // Sem foto não vai para o grupo: espera a foto chegar (até 30 min) e tenta de novo
     if (!media && !couponPost && m.media !== 'text' && cfg.requirePhoto !== false && built.links?.length) {
       const created = photoWait?.created || Date.now();
-      mdb.prepare("INSERT INTO mirror_waiting (created_at, mirror_id, source, text, kind, tries) VALUES (?, ?, ?, ?, 'foto', ?)").run(created, String(m.id), source || '', text, photoWait?.tries || 0);
+      mdb.prepare("INSERT INTO mirror_waiting (created_at, mirror_id, source, text, kind, tries, media_path) VALUES (?, ?, ?, ?, 'foto', ?, ?)").run(created, String(m.id), source || '', text, photoWait?.tries || 0, photoWait?.mediaPath || await keepOriginal(getMedia, mediaType));
       if (!photoWait) addHistory({ mirror: m.name, status: 'aguardando', reason: 'sem foto ainda: espera até 30 min e sai assim que a foto chegar', preview });
       if (!photoWait) trackPost({ source, text, mirror: m.name, status: 'aguardando', reason: 'sem foto ainda: espera até 30 min e sai assim que a foto chegar', out: built.text });
       return;
