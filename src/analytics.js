@@ -94,7 +94,7 @@ export function performance(q = {}) {
   const stores = db.prepare(`SELECT l.store, COUNT(*) n FROM clicks c LEFT JOIN short_links l ON l.code = c.code WHERE ${W} GROUP BY l.store ORDER BY n DESC`)
     .all(...args).map((r) => ({ ...r, share: pct(r.n, total) }));
   return {
-    total, offers: top.length, groupsCount: groups.filter((g) => g.target).length, withGroup, withoutGroup: total - withGroup,
+    total, offers: db.prepare(`SELECT COUNT(DISTINCT c.code) n FROM clicks c LEFT JOIN short_links l ON l.code = c.code WHERE ${W}`).get(...args).n, groupsCount: groups.filter((g) => g.target).length, withGroup, withoutGroup: total - withGroup,
     perDay: dayList.length ? Math.round((total / dayList.length) * 10) / 10 : 0,
     byDay: dayList.map((d) => ({ d, ...byDay[d] })), byHour, top, groups, stores,
   };
