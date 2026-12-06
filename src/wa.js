@@ -1,3 +1,4 @@
+import { recordParticipants, snapshotSizes } from './leads.js';
 import { tagLinksForGroup } from './analytics.js';
 // Conexão com o WhatsApp como "aparelho conectado" (Baileys).
 import path from 'node:path';
@@ -98,6 +99,7 @@ export class WhatsApp {
 
     sock.ev.on('groups.update', () => this.refreshGroups().catch(() => {}));
     sock.ev.on('group-participants.update', (ev) => {
+      try { recordParticipants(ev, (jid) => !!this.groups.get(jid)?.isAdmin); } catch (e) { console.error('[leads]', e.message); }
       if (this.me && ev.participants?.some((p) => this.isMe(typeof p === 'string' ? p : p?.id))) this.refreshGroups().catch(() => {});
     });
 
@@ -133,7 +135,36 @@ export class WhatsApp {
       });
     }
     this.groups = map;
+    try { snapshotSizes([...map.values()]); } catch (e) { console.error('[leads] tamanhos', e.message); }
     return map;
+  }
+
+  // ---- Gerenciamento dos seus grupos (só onde o número do robô é admin) ----
+  adminOnly(jid) {
+    if (!this.sock || this.status !== 'conectado') throw new Error('WhatsApp não conectado');
+    if (!this.groups.get(jid)?.isAdmin) throw new Error('o robô não é admin desse grupo');
+  }
+  async inviteLink(jid, revoke = false) {
+    this.adminOnly(jid);
+    const code = revoke ? await this.sock.groupRevokeInvite(jid) : await this.sock.groupInviteCode(jid);
+    return `https://chat.whatsapp.com/${code}`;
+  }
+  async setDescription(jid, text) { this.adminOnly(jid); await this.sock.groupUpdateDescription(jid, text); }
+  async setSetting(jid, setting) {
+    this.adminOnly(jid);
+    if (!['announcement', 'not_announcement', 'locked', 'unlocked'].includes(setting)) throw new Error('opção inválida');
+    await this.sock.groupSettingUpdate(jid, setting);
+  }
+  async setApproval(jid, on) {
+    this.adminOnly(jid);
+    if (typeof this.sock.groupJoinApprovalMode !== 'function') throw new Error('essa versão do WhatsApp do robô não tem aprovação para entrar');
+    await this.sock.groupJoinApprovalMode(jid, on ? 'on' : 'off');
+  }
+  async groupInfo(jid) {
+    this.adminOnly(jid);
+    const m = await this.sock.groupMetadata(jid);
+    return { jid, subject: m.subject, desc: m.desc || '', size: m.participants?.length || 0, announce: !!m.announce, restrict: !!m.restrict, joinApproval: !!m.joinApprovalMode,
+      admins: (m.participants || []).filter((p) => p.admin).length };
   }
 
   listGroups() {

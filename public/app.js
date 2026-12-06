@@ -13,6 +13,7 @@ const NAV = [
   ['espelhamento', '⇄', 'Espelhamento'],
   ['postagens', '☷', 'Postagens'],
   ['analytics', '📈', 'Analytics'],
+  ['grupos', '👥', 'Leads e Grupos'],
   ['fila', '☰', 'Fila de Envios'],
   ['§', 'Configurações'],
   ['whatsapp', '◉', 'WhatsApp e Grupos'],
@@ -1336,7 +1337,92 @@ async function pAnalytics() {
     <p class="an-note">Conta a partir de quando a aba Postagens começou a registrar (03/12).</p>`;
 }
 
-const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, postagens: pPostagens, analytics: pAnalytics, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
+// ---------- Leads e Grupos: entradas/saídas dos seus grupos e gerenciamento ----------
+let gQ = { tab: 'leads', preset: '7', from: anIso(Date.now() - 6 * 86400000), to: anIso(Date.now()), jid: '' };
+let gSel = new Set();
+function gSet(k, v) { gQ[k] = v; if (k === 'from' || k === 'to') gQ.preset = ''; render(); }
+function gPreset(p) { const now = Date.now(); gQ.preset = p; gQ.to = anIso(now); gQ.from = p === 'hoje' ? anIso(now) : p === 'mes' ? anIso(now).slice(0, 8) + '01' : anIso(now - (Number(p) - 1) * 86400000); render(); }
+const dur = (ms) => (ms == null ? '—' : ms < 3600000 ? `${Math.round(ms / 60000)} min` : ms < 86400000 ? `${Math.round(ms / 3600000)} h` : `${Math.round(ms / 86400000)} dias`);
+async function pGrupos() {
+  const tabs = [['leads', 'Leads (entradas e saídas)'], ['gerenciar', 'Gerenciar grupos']];
+  const head = `<div class="an-tabs">${tabs.map(([k, l]) => `<button class="${gQ.tab === k ? 'on' : ''}" onclick="gSet('tab','${k}')">${l}</button>`).join('')}</div>`;
+  if (gQ.tab === 'leads') {
+    const d = await api('leads?' + new URLSearchParams({ from: gQ.from, to: gQ.to, jid: gQ.jid }));
+    S.groupNames = { ...(S.groupNames || {}), ...(d.names || {}) };
+    const stat = (label, v, sub = '', cls = '') => `<div class="pp-stat ${cls}" style="cursor:default"><span>${label}</span><b>${v}</b>${sub ? `<div class="muted" style="margin-top:4px">${sub}</div>` : ''}</div>`;
+    const presets = [['hoje', 'Hoje'], ['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['mes', 'Mês atual']];
+    const admin = (S.state?.wa.groups || []).filter((g) => g.isAdmin);
+    const evo = d.evolution.filter((x) => x.n != null);
+    return head + `<p class="muted" style="margin:0 0 12px">Quem entra e sai dos seus grupos (onde o número do robô é admin). Mostra quais grupos crescem, quais perdem gente e em que horário.${d.desde ? ` Registrando desde ${dt(d.desde)}.` : ' Começa a registrar a partir de agora.'}</p>
+      <div class="an-period">${presets.map(([k, l]) => `<button class="${gQ.preset === k ? 'on' : ''}" onclick="gPreset('${k}')">${l}</button>`).join('')}
+        <input type="date" value="${gQ.from}" onchange="gSet('from',this.value)"> até <input type="date" value="${gQ.to}" onchange="gSet('to',this.value)"><button onclick="render()">↻ Atualizar</button></div>
+      <div class="an-filters"><select onchange="gSet('jid',this.value)"><option value="">Todos os seus grupos (${admin.length})</option>${admin.map((g) => `<option value="${esc(g.jid)}" ${gQ.jid === g.jid ? 'selected' : ''}>${esc(g.subject)}</option>`).join('')}</select></div>
+      <div class="pp-stats">${stat('Membros agora', d.membros, `${d.grupos} grupo(s)`)}${stat('Entradas', d.entradas, 'no período', 'ok')}${stat('Saídas', d.saidas, 'no período', 'bad')}${stat('Saldo', (d.saldo > 0 ? '+' : '') + d.saldo, 'entradas − saídas', d.saldo >= 0 ? 'ok' : 'bad')}</div>
+      <div class="pp-stats">${stat('Ficaram', d.retidos, 'entraram e continuam')}${stat('Desistiram', d.desistencias, 'entraram e saíram')}${stat('Retenção', d.retencao + '%', `evasão de ${d.entradas ? Math.round((100 - d.retencao) * 10) / 10 : 0}%`, 'ok')}${stat('Tempo médio', dur(d.tempoMedio), 'de quem entrou e saiu')}</div>
+      <div class="an-box"><h3>Entradas e saídas por dia</h3><p class="sub">Verde = entradas, cinza = saídas.</p>${anBars(d.byDay, ['entradas', 'saidas'], ['a', 'b'], (x) => `${anDay(x.d)}: +${x.entradas} / −${x.saidas} (saldo ${x.saldo})`, (x) => anDay(x.d))}</div>
+      <div class="an-two"><div class="an-box"><h3>Por hora do dia</h3><p class="sub">Quando as pessoas entram e saem.</p>${anBars(d.byHour.map((x, h) => ({ ...x, h })), ['entradas', 'saidas'], ['a', 'b'], (x) => `${String(x.h).padStart(2, '0')}h: +${x.entradas} / −${x.saidas}`, (x) => `${String(x.h).padStart(2, '0')}h`)}</div>
+        <div class="an-box"><h3>Evolução de membros</h3><p class="sub">Total nos seus grupos, por dia.</p>${evo.length ? anBars(evo, ['n'], ['a'], (x) => `${anDay(x.d)}: ${x.n} membros`, (x) => anDay(x.d)) : '<p class="muted">Começa a desenhar a partir de hoje (uma foto por hora).</p>'}</div></div>
+      <div class="an-two"><div class="an-box"><h3>Ranking de grupos</h3><p class="sub">Membros agora e movimento no período.</p>${anRank(d.ranking.map((g) => ({ ...g, n: g.size })), { name: (g) => g.subject, sub: (g) => `+${g.entradas} entraram · −${g.saidas} saíram`, val: (g) => g.size, valSub: () => 'membros', share: false })}</div>
+        <div class="an-box"><h3>Entradas por estado</h3><p class="sub">Pelo DDD (o WhatsApp esconde o número de algumas pessoas).</p>${anRank(d.ufs.map((u) => ({ ...u, share: d.entradas ? Math.round((u.n / d.entradas) * 1000) / 10 : 0 })), { name: (u) => u.uf })}</div></div>
+      <div class="an-box"><h3>Últimos eventos</h3><p class="sub">Número parcialmente escondido.</p>${d.eventos.length ? `<table><tr><th>Quando</th><th>Grupo</th><th>Número</th><th>Estado</th><th></th></tr>${d.eventos.slice(0, 100).map((e) => `<tr><td>${dt(e.at)}</td><td>${esc(groupName(e.jid))}</td><td>${esc(e.phone)}</td><td>${esc(e.uf || '—')}</td><td><span class="tag ${e.action === 'entrou' ? 'ok' : 'bad'}">${e.action}</span></td></tr>`).join('')}</table>` : '<p class="muted">Nenhuma entrada ou saída registrada no período.</p>'}</div>`;
+  }
+  const list = await api('wa/manage');
+  S.manageRows = list;
+  const all = list.filter((g) => !g.error).map((g) => g.jid);
+  const row = (g) => `<tr><td><input type="checkbox" ${gSel.has(g.jid) ? 'checked' : ''} onchange="gPick('${g.jid}',this.checked)"></td><td><b>${esc(g.subject)}</b>${g.error ? `<div class="tag bad">${esc(g.error)}</div>` : `<div class="muted" style="max-width:420px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(g.desc || 'sem descrição')}</div>`}</td>
+    <td>${g.size ?? '—'}</td><td>${g.error ? '' : g.announce ? '<span class="tag info">só admins</span>' : '<span class="tag">todos</span>'}</td><td>${g.error ? '' : g.joinApproval ? '<span class="tag warn">com aprovação</span>' : '<span class="tag">livre</span>'}</td>
+    <td><button class="btn ghost sm" onclick="gInvite('${g.jid}',false)">🔗 Link</button></td></tr>`;
+  return head + `<p class="muted" style="margin:0 0 12px">Os grupos em que o número do robô é admin. Marque os grupos e escolha a ação; ela é feita um grupo por vez, com uma pausa entre eles.</p>
+    <div class="card"><div class="btns" style="margin:0">
+      <button class="btn" onclick="gBulk('invite')">🔗 Pegar links de convite</button>
+      <button class="btn sec" onclick="gBulk('revoke')">♻ Trocar links (o antigo para de funcionar)</button>
+      <button class="btn sec" onclick="gBulk('desc')">✎ Editar descrição</button>
+      <button class="btn sec" onclick="gBulk('announcement')">🔒 Só admins mandam mensagem</button>
+      <button class="btn sec" onclick="gBulk('not_announcement')">💬 Todos mandam mensagem</button>
+      <button class="btn sec" onclick="gBulk('approval-on')">✋ Ligar aprovação para entrar</button>
+      <button class="btn sec" onclick="gBulk('approval-off')">Desligar aprovação</button>
+    </div><p class="muted" style="margin:10px 0 0">${gSel.size} de ${all.length} grupo(s) marcados · <a href="#" onclick="gSel=new Set(${esc(JSON.stringify(all))});render();return false">marcar todos</a> · <a href="#" onclick="gSel=new Set();render();return false">desmarcar</a></p></div>
+    <div class="card"><table><tr><th></th><th>Grupo</th><th>Membros</th><th>Quem fala</th><th>Entrada</th><th></th></tr>${list.map(row).join('') || '<tr><td colspan="6" class="muted">O robô não é admin de nenhum grupo.</td></tr>'}</table></div>
+    <div id="g-out"></div>`;
+}
+function gPick(jid, on) { if (on) gSel.add(jid); else gSel.delete(jid); }
+async function gInvite(jid, revoke) {
+  await guard(async () => {
+    const [r] = await api('wa/manage/invite', { jids: [jid], revoke });
+    if (!r.ok) throw new Error(r.error);
+    openModal(`<h2>Link de convite</h2><p><b>${esc(groupName(jid))}</b></p><input type="text" value="${esc(r.value)}" readonly onclick="this.select()" style="width:100%"><div class="btns"><button class="btn" onclick="navigator.clipboard.writeText('${esc(r.value)}');toast('Copiado ✔')">Copiar</button><button class="btn sec" onclick="closeModal()">Fechar</button></div>`);
+  });
+}
+async function gBulk(action) {
+  const jids = [...gSel];
+  if (!jids.length) return toast('Marque pelo menos um grupo', true);
+  if (action === 'desc') {
+    return openModal(`<h2>Descrição dos grupos</h2><p class="muted">Vai para os ${jids.length} grupo(s) marcados. Use {grupo} para colocar o nome de cada grupo.</p><textarea id="g-desc" rows="8" style="width:100%"></textarea><div class="btns"><button class="btn" onclick="gDesc()">Salvar nos grupos</button><button class="btn sec" onclick="closeModal()">Cancelar</button></div>`);
+  }
+  if (action === 'revoke' && !confirm(`Trocar o link de ${jids.length} grupo(s)? Os links antigos param de funcionar (inclusive os da bio e do site).`)) return;
+  const ep = action === 'invite' || action === 'revoke' ? ['wa/manage/invite', { jids, revoke: action === 'revoke' }]
+    : action.startsWith('approval') ? ['wa/manage/approval', { jids, on: action === 'approval-on' }] : ['wa/manage/setting', { jids, setting: action }];
+  toast(`Fazendo em ${jids.length} grupo(s)…`);
+  await guard(async () => {
+    const res = await api(ep[0], ep[1]);
+    const ok = res.filter((r) => r.ok).length;
+    if (action === 'invite' || action === 'revoke') {
+      openModal(`<h2>Links de convite</h2><textarea rows="12" style="width:100%" readonly>${esc(res.map((r) => `${groupName(r.jid)}: ${r.ok ? r.value : 'erro: ' + r.error}`).join('\n'))}</textarea><div class="btns"><button class="btn sec" onclick="closeModal()">Fechar</button></div>`);
+    } else toast(`${ok} de ${res.length} grupo(s) atualizados${ok < res.length ? ' (veja os erros na lista)' : ' ✔'}`, ok < res.length);
+    if (action !== 'invite') render();
+  });
+}
+async function gDesc() {
+  const text = $('#g-desc').value;
+  await guard(async () => {
+    const res = await api('wa/manage/description', { jids: [...gSel], text });
+    closeModal();
+    toast(`Descrição salva em ${res.filter((r) => r.ok).length} de ${res.length} grupo(s)`);
+    render();
+  });
+}
+
+const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, postagens: pPostagens, analytics: pAnalytics, grupos: pGrupos, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
 async function render() {
   const fn = PAGES[page] || pInicio;
   const nav = NAV.find((n) => n[0] === page) || (page === 'shopee' ? [0, 0, 'Feed de Ofertas · Shopee'] : NAV[0]);

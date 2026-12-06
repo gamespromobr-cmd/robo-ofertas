@@ -10,6 +10,7 @@ import { getConfig, saveConfig, getHistory, getOffer } from './store.js';
 import { buildOffer, DEFAULT_MIRROR, listPosts } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener, blockedHosts } from './links.js';
 import { db, IMAGES_DIR, logEvent } from './db.js';
+import { leadStats } from './leads.js';
 import { recordClick, performance as anPerformance, published as anPublished, mirroring as anMirroring } from './analytics.js';
 import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto, crossMatch, rememberLink } from './feed.js';
 import { ensureAffiliate, publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy, publicLink } from './publish.js';
@@ -495,6 +496,36 @@ export function createServer({ wa }) {
       fila: queueSummary(),
     };
   }));
+
+  // Leads e gerenciamento dos grupos
+  r.get('/api/leads', h((req) => {
+    const d = leadStats(req.query, wa.listGroups());
+    const names = {};
+    for (const g of wa.listGroups()) names[g.jid] = g.subject;
+    return { ...d, names };
+  }));
+  r.get('/api/wa/manage', h(async () => {
+    const out = [];
+    for (const g of wa.listGroups().filter((x) => x.isAdmin)) {
+      try { out.push(await wa.groupInfo(g.jid)); } catch (e) { out.push({ jid: g.jid, subject: g.subject, size: g.size, error: e.message }); }
+    }
+    return out;
+  }));
+  const eachGroup = async (jids, fn) => {
+    const res = [];
+    for (const jid of [].concat(jids || [])) {
+      try { res.push({ jid, ok: true, value: await fn(jid) }); } catch (e) { res.push({ jid, ok: false, error: e.message }); }
+      await new Promise((r) => setTimeout(r, 1500)); // calma entre um grupo e outro
+    }
+    return res;
+  };
+  r.post('/api/wa/manage/invite', h((req) => eachGroup(req.body.jids, (jid) => wa.inviteLink(jid, !!req.body.revoke))));
+  r.post('/api/wa/manage/description', h((req) => {
+    const text = String(req.body.text || '').slice(0, 2048);
+    return eachGroup(req.body.jids, (jid) => wa.setDescription(jid, text.replace(/\{grupo\}/g, wa.groups.get(jid)?.subject || '')));
+  }));
+  r.post('/api/wa/manage/setting', h((req) => eachGroup(req.body.jids, (jid) => wa.setSetting(jid, String(req.body.setting)))));
+  r.post('/api/wa/manage/approval', h((req) => eachGroup(req.body.jids, (jid) => wa.setApproval(jid, !!req.body.on))));
 
   // Analytics
   const withNames = (d, jids) => {
