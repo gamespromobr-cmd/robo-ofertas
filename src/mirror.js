@@ -81,11 +81,17 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
   for (const u of [...urls].reverse()) {
     let replacement = null;
     // "Resgate aqui o cupom 👉 desconto.games/..." travado: o link some (o texto do cupom fica); não segura o post
-    if (LOCKED_HOST.test(u.url) && !rememberedFinal(u.url) && (isCouponLink(text, u) || (couponPost && /shopee/i.test(text)))) {
+    if (LOCKED_HOST.test(u.url) && !rememberedFinal(u.url) && (isCouponLink(text, u) || couponPost)) {
       // Shopee: acha a página do cupom pela API (pelo nome escrito no post); se não achar, a página geral de cupons
       // da Shopee com a sua ID. Assim o post de cupom não fica travado.
       let camp = null;
-      if (/shopee/i.test(text) && m.stores.includes('shopee') && cfg.credentials?.shopee?.appId) {
+      // Mercado Livre / Amazon: o cupom vale na página de cupons da loja (o código é digitado no carrinho)
+      const COUPON_PAGE = /mercado\s*livre|\bml\b|meli/i.test(text) && m.stores.includes('mercadolivre') ? 'https://www.mercadolivre.com.br/cupons'
+        : /amazon/i.test(text) && m.stores.includes('amazon') ? 'https://www.amazon.com.br/cupons' : null;
+      if (!/shopee/i.test(text) && COUPON_PAGE) {
+        try { camp = { url: (await convertLink(COUPON_PAGE, cfg.credentials, { enabledStores: m.stores })).url }; } catch { camp = null; }
+      }
+      if (!camp && /shopee/i.test(text) && m.stores.includes('shopee') && cfg.credentials?.shopee?.appId) {
         const { shopeeCampaignLink } = await import('./search.js');
         const before = text.slice(Math.max(0, u.index - 160), u.index).split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' ');
         // Páginas conhecidas da Shopee pelo que está escrito no post (a API de campanhas só traz categorias)

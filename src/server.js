@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expandTargets, getConfig, saveConfig, getHistory, getOffer } from './store.js';
+import { couponPostKind } from './parse.js';
+import { renderCampaign } from './art.js';
 import { buildOffer, DEFAULT_MIRROR, listPosts, autoMedia, trackPost } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener, blockedHosts } from './links.js';
 import { db, IMAGES_DIR, logEvent } from './db.js';
@@ -564,6 +566,13 @@ export function createServer({ wa }) {
       image = Buffer.from(mm[1], 'base64');
     } else if (req.body.mode === 'auto') {
       image = (await autoMedia(b, text))?.buffer || null;
+      if (!image && couponPostKind(text)) {
+        // Post de cupom (sem produto): arte com os códigos
+        const codes = [...new Set([...text.matchAll(/cupom\s*:?\s*\*?`*([A-Z0-9][A-Z0-9_-]{3,24})/gi)].map((x) => x[1]).filter((c) => /[A-Z]/.test(c)))];
+        const first = text.split('\n').map((l) => l.replace(/[*_~`]/g, '').trim()).find((l) => l.length > 3) || 'Cupons';
+        const st = /shopee/i.test(text) ? 'shopee' : /amazon/i.test(text) ? 'amazon' : /magazine|magalu/i.test(text) ? 'magalu' : 'mercadolivre';
+        try { image = await renderCampaign({ title: first.replace(/[^\p{L}\p{N}\s$%,.!-]/gu, '').trim().slice(0, 100), store: st, coupons: codes.slice(0, 6), highlights: (text.match(/\d+%\s*OFF[^\n]*/i) || []).slice(0, 1) }); } catch { image = null; }
+      }
       if (!image && !req.body.allowNoPhoto) throw new Error('não achei a foto do produto: envie uma imagem ou marque "enviar sem foto"');
     }
     const jids = expandTargets(targets);
