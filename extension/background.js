@@ -76,6 +76,11 @@ async function tick(force = false) {
   running = true;
   try {
     const s = await settings();
+    // O painel pode ligar/desligar a correção automática de longe (ex.: pelo celular)
+    try {
+      const remote = await api(`remote?v=${chrome.runtime.getManifest().version}`);
+      if (remote.auto === true || remote.auto === false) s.auto = remote.auto;
+    } catch { /* usa a opção daqui */ }
     await refreshList();
     if (s.auto || force) {
       const { items = [] } = await api('pending');

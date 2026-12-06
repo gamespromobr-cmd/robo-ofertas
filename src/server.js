@@ -36,6 +36,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const brl = (n) => (n == null ? '' : 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
 let extSeen = 0;
+let extVersion = '';
 
 // Grava o link da loja numa oferta (colado à mão, pelo favorito ou pela extensão) e já deixa pronta
 // Foto em tamanho grande (Magalu manda 470x352 no og:image; o mesmo arquivo existe em 1500 px)
@@ -201,6 +202,12 @@ export function createServer({ wa }) {
     return res.status(401).json({ error: 'token da extensão inválido: baixe a extensão de novo no painel' });
   };
   r.use('/ext', express.json(), extAuth);
+  // Correção automática ligada/desligada pelo painel (vale mais que a opção da extensão; vazio = usa a da extensão)
+  r.get('/ext/remote', (req, res) => {
+    const v = getConfig().extAutoRemote;
+    extVersion = String(req.query.v || extVersion || '');
+    res.json({ auto: v === true ? true : v === false ? false : null });
+  });
   const GROUP_LINK = /chat\.whatsapp|wa\.me|whatsapp\.com\/channel|t\.me\/|instagram|tiktok\.com\/@|youtu|godg\.me|linktr\.ee/i;
   // Lista para resolver com um clique (todas as travadas recentes, mesmo as que a automática já tentou)
   r.get('/ext/list', (req, res) => {
@@ -572,7 +579,8 @@ export function createServer({ wa }) {
 
   // Extensão do Chrome: baixar já configurada e ver se está ligada
   r.get('/api/ext-status', h(async () => ({
-    lastSeen: extSeen, hours: Number(getConfig().extQueueHours || 12),
+    lastSeen: extSeen, version: extVersion, autoRemote: getConfig().extAutoRemote ?? null, hours: Number(getConfig().extQueueHours || 12),
+    waiting: db.prepare("SELECT COUNT(*) n FROM mirror_waiting WHERE COALESCE(kind,'link') = 'link'").get().n,
     pending: db.prepare("SELECT COUNT(*) n FROM offers WHERE status = 'sem_link' AND created_at > ? AND COALESCE(ext_tries,0) < 2").get(Date.now() - Number(getConfig().extQueueHours || 12) * 3600000).n,
     memory: db.prepare('SELECT COUNT(*) n FROM resolved_links').get().n,
     blocked: blockedHosts(),

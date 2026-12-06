@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Games Promo – Robô de Ofertas",
   "description": "Garimpa as ofertas da página aberta (ML, Amazon, Magalu, Shopee, KaBuM), captura uma oferta e resolve links travados, mandando tudo para o Feed do seu robô.",
-  "version": "4.2.0",
+  "version": "4.3.0",
   "permissions": [
     "alarms",
     "tabs",
