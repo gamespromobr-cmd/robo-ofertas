@@ -398,7 +398,7 @@ export class Mirrorer {
     }
   }
 
-  async onGroupMessage({ source, text, getMedia, mediaType, imageHash, fromPreview }) {
+  async onGroupMessage({ source, text, getMedia, mediaType, imageHash, fromPreview, previewUrl, previewHQ }) {
     const cfg = getConfig();
     const mirrors = cfg.mirrors.filter((m) => m.enabled && m.sources.includes(source) && m.targets.length);
     for (const mirror of mirrors) {
@@ -409,7 +409,10 @@ export class Mirrorer {
         continue;
       }
       // A imagem da prévia de link do grupo de origem tem a faixa/QR deles: não repassa (usa a foto da loja)
-      const item = { m, text, getMedia: fromPreview ? null : getMedia, mediaType: fromPreview ? null : mediaType, imageHash, source };
+      // Em post de campanha/cupom, a prévia costuma ser a arte da loja (Natal Amazon, 12.12 Shopee): essa pode ir.
+      // Prévia do site do concorrente (desconto.games, descpromo...) não, porque traz a marca deles.
+      const campPreview = fromPreview && getMedia && !LOCKED_HOST.test(String(previewUrl || '')) && (detectCampaign(text) || couponPostKind(text));
+      const item = { m, text, getMedia: campPreview ? (previewHQ || getMedia) : fromPreview ? null : getMedia, mediaType: fromPreview && !campPreview ? null : mediaType, imageHash, source };
       const intervalMs = Number(m.intervalMin || 0) * 60000;
       if (!intervalMs) {
         this.enqueue(item);

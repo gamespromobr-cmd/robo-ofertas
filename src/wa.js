@@ -230,7 +230,18 @@ export class WhatsApp {
         throw new Error('prévia sem imagem');
       };
     }
-    await this.onGroupMessage({ source: jid, text, mediaType, getMedia, imageHash, fromPreview, storePreview, raw: msg });
+    const previewUrl = ext?.matchedText || ext?.canonicalUrl || '';
+    // Imagem da prévia em boa qualidade (só baixa se o espelho for usar: posts de campanha/cupom)
+    const previewHQ = fromPreview ? async () => {
+      if (ext.thumbnailDirectPath && ext.mediaKey) {
+        try {
+          const buf = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: this.sock.updateMediaMessage });
+          if (buf?.length) return buf;
+        } catch { /* usa a miniatura */ }
+      }
+      return getMedia();
+    } : null;
+    await this.onGroupMessage({ source: jid, text, mediaType, getMedia, imageHash, fromPreview, storePreview, previewUrl, previewHQ, raw: msg });
   }
 
   async sendToGroup(jid, { text, image, video, linkPreview }) {
