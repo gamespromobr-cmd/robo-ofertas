@@ -277,9 +277,10 @@ async function storePhoto(built, idx = 0) {
     const code = (url.match(/\/p\/(MLB\d{5,})/i) || url.match(/\b(MLB-?\d{6,})/i) || url.match(/\/dp\/([A-Z0-9]{10})/i)
       || (/magazine(luiza|voce)/i.test(url) && url.match(/\/p\/([a-z0-9]{6,})\//i)) || [])[1];
     if (code) {
-      const row = mdb.prepare(`SELECT image_url, image_path FROM offers WHERE (image_path IS NOT NULL OR (image_url IS NOT NULL AND (photo_ok = 1 OR image_url NOT LIKE '%images/P/%')))
-          AND product_url LIKE ? ORDER BY (image_path IS NOT NULL) DESC, created_at DESC LIMIT 1`).get(`%${code.replace('-', '')}%`);
-      if (row?.image_path) return `local:${row.image_path}`;
+      // Só a foto que a extensão baixou da LOJA (ext-...). A foto salva do post do grupo de origem (com a faixa/QR deles) nunca.
+      const row = mdb.prepare(`SELECT image_url, image_path FROM offers WHERE (image_path LIKE 'ext-%' OR (image_url IS NOT NULL AND (photo_ok = 1 OR image_url NOT LIKE '%images/P/%')))
+          AND product_url LIKE ? ORDER BY (image_path LIKE 'ext-%') DESC, created_at DESC LIMIT 1`).get(`%${code.replace('-', '')}%`);
+      if (row?.image_path && /^ext-/.test(row.image_path)) return `local:${row.image_path}`;
       if (row?.image_url) return row.image_url;
     }
   } catch { /* segue */ }
