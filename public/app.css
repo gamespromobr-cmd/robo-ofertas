@@ -246,3 +246,8 @@ html.light .modal-box{background:#fff;color:var(--text);border-color:var(--line)
 html.light .offer.sel{outline-color:#0891B2}
 html.light a{color:#0E7490}
 html.light nav a{text-decoration:none}
+html.light .side-foot .btn.ghost{background:transparent;color:#c9d3e4;border:1px solid #25324d}
+html.light .msel-btn{background:#fff!important;color:var(--text)!important;border:1px solid #D5DCE7!important;border-radius:10px!important;padding:10px 12px!important}
+html.light .msel-pop{background:#fff!important;color:var(--text);border:1px solid var(--line)!important;box-shadow:0 8px 24px rgba(15,23,42,.12)}
+html.light .msel-pop label{color:var(--text)}
+html.light .offer .ph,html.light .offer .noimg{background:#F1F4F9;color:#94A3B8}
