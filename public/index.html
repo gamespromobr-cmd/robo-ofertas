@@ -6,7 +6,7 @@
 <title>Robô de Ofertas | Games Promo</title>
 <link rel="stylesheet" href="static/app.css">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<script>try{if(localStorage.getItem('tema')==='claro'||/[?&]tema=claro/.test(location.search))document.documentElement.classList.add('light')}catch{}</script>
+<script>try{if(localStorage.getItem('tema')!=='escuro'&&!/[?&]tema=escuro/.test(location.search))document.documentElement.classList.add('light')}catch{document.documentElement.classList.add('light')}</script>
 </head>
 <body>
 <div class="layout">
