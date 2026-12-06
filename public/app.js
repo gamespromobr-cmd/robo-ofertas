@@ -231,7 +231,7 @@ function feedFilters() {
     <span class="price-range"><input type="number" id="f-pmin" min="0" step="1" placeholder="R$ mín." value="${esc(q.minPrice || '')}" onchange="applyFeed()" style="width:90px"> – <input type="number" id="f-pmax" min="0" step="1" placeholder="R$ máx." value="${esc(q.maxPrice || '')}" onchange="applyFeed()" style="width:90px"></span>
   </div></div>
   <div class="legend">${Object.entries(BADGE).map(([k, [t, d]]) => `<span><span class="bdg b-${k}">${t}</span> ${d}</span>`).join('')}
-   <span style="margin-left:auto" class="muted" id="f-count">Atualizando em ${FEED_EVERY}s</span><button class="btn sm" id="lockAll" title="Resolve pela extensão, um por um, os links travados (desconto.games e outros) das ofertas que estão na tela. Cada aba abre em segundo plano e fecha na hora." onclick="resolveAllLocked(this)">🔓 Resolver travados</button><button class="btn ghost sm" onclick="loadFeedGrid()">Atualizar</button></div>`;
+   <span style="margin-left:auto" class="muted" id="f-count">Atualizando em ${FEED_EVERY}s</span><button class="btn sm" onclick="manualPost()" title="Cole a mensagem de outro grupo: o robô troca os links pelos seus e envia">✍ Publicação manual</button><button class="btn sm" id="lockAll" title="Resolve pela extensão, um por um, os links travados (desconto.games e outros) das ofertas que estão na tela. Cada aba abre em segundo plano e fecha na hora." onclick="resolveAllLocked(this)">🔓 Resolver travados</button><button class="btn ghost sm" onclick="loadFeedGrid()">Atualizar</button></div>`;
 }
 async function mlHubSync(b) { b.disabled = true; await guard(async () => { const r = await api('mlhub/sync', {}); toast(`${r.added} oferta(s) nova(s) do ML`); loadFeedGrid(); }); b.disabled = false; }
 function applyFeed(quiet) {
@@ -1200,6 +1200,61 @@ async function convert() {
 }
 
 // ---------- Roteador ----------
+// ---------- Publicação manual: cola a mensagem de outro grupo, converte os links e envia ----------
+let mpState = { mode: 'auto', imageData: '' };
+function manualPost() {
+  mpState = { mode: 'auto', imageData: '' };
+  openModal(`<h2>✍ Publicação manual</h2>
+    <p class="muted">Cole a mensagem com um ou vários links (de outro grupo, de um amigo, do site da loja). O robô troca todos os links pelos seus e envia para o seu grupo.</p>
+    <label>Mensagem</label><textarea id="mp-text" rows="9" style="width:100%" placeholder="Cole aqui o texto com os links…"></textarea>
+    <label>Imagem</label>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;margin:6px 0 10px">
+      <label class="inline"><input type="radio" name="mp-mode" value="auto" checked onchange="mpMode(this.value)"> Automática (foto do produto, no seu modelo)</label>
+      <label class="inline"><input type="radio" name="mp-mode" value="upload" onchange="mpMode(this.value)"> Usar uma imagem minha</label>
+      <label class="inline"><input type="radio" name="mp-mode" value="none" onchange="mpMode(this.value)"> Sem imagem</label>
+    </div>
+    <div id="mp-up" style="display:none;margin-bottom:10px"><input type="file" accept="image/*" onchange="mpFile(this)"><div id="mp-thumb" style="margin-top:8px"></div></div>
+    <label class="inline" id="mp-nophoto-wrap"><input type="checkbox" id="mp-nophoto"> Se não achar a foto do produto, enviar mesmo assim (com a prévia do link)</label>
+    <label style="margin-top:10px">Enviar para</label>${groupPicker('mp-groups', [], { onlyAdmin: true })}
+    <div class="btns"><button class="btn sec" onclick="mpPreview()">Converter e ver prévia</button></div>
+    <div id="mp-prev"></div>`);
+}
+function mpMode(v) { mpState.mode = v; $('#mp-up').style.display = v === 'upload' ? '' : 'none'; $('#mp-nophoto-wrap').style.display = v === 'auto' ? '' : 'none'; }
+function mpFile(inp) {
+  const f = inp.files?.[0];
+  if (!f) return;
+  if (f.size > 4 * 1024 * 1024) return toast('Imagem grande demais (até 4 MB)', true);
+  const rd = new FileReader();
+  rd.onload = () => { mpState.imageData = rd.result; $('#mp-thumb').innerHTML = `<img src="${rd.result}" style="max-width:220px;max-height:220px;border-radius:10px;border:1px solid var(--line)">`; };
+  rd.readAsDataURL(f);
+}
+async function mpPreview() {
+  const text = $('#mp-text').value.trim();
+  if (!text) return toast('Cole a mensagem', true);
+  $('#mp-prev').innerHTML = '<p class="muted">Convertendo os links…</p>';
+  await guard(async () => {
+    const r = await api('manual-post/preview', { text });
+    const locked = (r.locked || []).map((u) => `<div class="pp-link"><span class="tag warn">🔒 travado</span><span class="u">${esc(u.replace(/^https?:\/\//, ''))}</span><button class="btn" onclick="postResolve(this,'${esc(u)}').then(()=>setTimeout(mpPreview,2500))">🔓 Resolver</button></div>`).join('');
+    $('#mp-prev').innerHTML = r.ok
+      ? `<h3>Como vai sair (dá para editar)</h3><textarea id="mp-final" rows="10" style="width:100%">${esc(r.text)}</textarea>
+         <p class="muted">${r.links.length} link(s) convertido(s): ${r.links.map((l) => esc(store(l.store))).join(', ') || '—'}</p>
+         <div class="btns"><button class="btn" onclick="mpSend(this)">Enviar para o grupo</button></div>`
+      : `<div class="pp-reason">${esc(r.reason || 'não deu para converter')}</div>${locked ? `<div class="pp-locked"><div class="hint">Resolva os links travados e clique em "Converter" de novo:</div>${locked}</div>` : ''}`;
+  });
+}
+async function mpSend(btn) {
+  const targets = pickedGroups('mp-groups');
+  if (!targets.length) return toast('Escolha o grupo', true);
+  if (mpState.mode === 'upload' && !mpState.imageData) return toast('Escolha a imagem', true);
+  btn.disabled = true; btn.textContent = 'Enviando…';
+  await guard(async () => {
+    const r = await api('manual-post/send', { text: $('#mp-text').value, finalText: $('#mp-final').value, mode: mpState.mode, imageData: mpState.imageData, targets, allowNoPhoto: $('#mp-nophoto')?.checked });
+    closeModal();
+    toast(`Enviado para ${r.sent} grupo(s) ${r.photo ? 'com imagem' : 'sem imagem'} ✔`);
+  });
+  btn.disabled = false; btn.textContent = 'Enviar para o grupo';
+}
+
 // ---------- Postagens: o que veio dos grupos de origem e se foi ou não para o seu grupo ----------
 let postsQ = { hours: 24, status: '', source: '', q: '' };
 const POST_ST = { enviada: ['enviada', 'ok', '✔'], aguardando: ['aguardando', 'warn', '⏳'], liberada: ['liberada', 'info', '→'], ignorada: ['não foi', '', '✕'], erro: ['erro', 'bad', '!'] };

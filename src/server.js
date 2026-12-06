@@ -6,8 +6,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getConfig, saveConfig, getHistory, getOffer } from './store.js';
-import { buildOffer, DEFAULT_MIRROR, listPosts } from './mirror.js';
+import { expandTargets, getConfig, saveConfig, getHistory, getOffer } from './store.js';
+import { buildOffer, DEFAULT_MIRROR, listPosts, autoMedia, trackPost } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener, blockedHosts } from './links.js';
 import { db, IMAGES_DIR, logEvent } from './db.js';
 import { leadStats } from './leads.js';
@@ -535,6 +535,47 @@ export function createServer({ wa }) {
   r.post('/api/wa/manage/approval', h((req) => eachGroup(req.body.jids, (jid) => wa.setApproval(jid, !!req.body.on))));
 
   r.get('/api/wa/protection-log', h(() => db.prepare('SELECT * FROM protection_log ORDER BY at DESC LIMIT 100').all()));
+
+  // Publicação manual: cola o texto de outro grupo, o robô troca os links pelos seus e envia
+  const manualBuild = async (text) => {
+    const cfg = getConfig();
+    const m = { ...DEFAULT_MIRROR, stores: configuredStores(cfg.credentials), onlyStoreLinks: false, dropFailed: false, keepListAsIs: false };
+    return buildOffer(String(text || ''), m, cfg);
+  };
+  const lockedIn = (text) => [...new Set((String(text).match(/https?:\/\/\S+/g) || []).filter((u) => /desconto\.games|descpromo\.com|godg\.me\/r/i.test(u)))];
+  r.post('/api/manual-post/preview', h(async (req) => {
+    const text = String(req.body.text || '').trim();
+    if (!text) throw new Error('cole a mensagem');
+    const b = await manualBuild(text);
+    return { ok: b.ok, text: b.text || '', reason: b.reason || '', waiting: !!b.waiting, locked: lockedIn(text), links: (b.links || []).map((l) => ({ store: l.store, from: l.from, to: l.to })) };
+  }));
+  r.post('/api/manual-post/send', h(async (req) => {
+    const text = String(req.body.text || '').trim();
+    const targets = [].concat(req.body.targets || []);
+    if (!text) throw new Error('cole a mensagem');
+    if (!targets.length) throw new Error('escolha pelo menos um grupo');
+    const b = await manualBuild(text);
+    if (!b.ok) throw new Error(b.waiting ? 'ainda tem link travado: resolva antes de enviar' : b.reason || 'não deu para converter');
+    const finalText = String(req.body.finalText || '').trim() || b.text;
+    let image = null;
+    if (req.body.mode === 'upload') {
+      const mm = String(req.body.imageData || '').match(/^data:image\/[a-z]+;base64,(.+)$/);
+      if (!mm) throw new Error('envie a imagem');
+      image = Buffer.from(mm[1], 'base64');
+    } else if (req.body.mode === 'auto') {
+      image = (await autoMedia(b, text))?.buffer || null;
+      if (!image && !req.body.allowNoPhoto) throw new Error('não achei a foto do produto: envie uma imagem ou marque "enviar sem foto"');
+    }
+    const jids = expandTargets(targets);
+    const sent = [];
+    for (const jid of jids) {
+      await wa.sendToGroup(jid, { text: finalText, image, linkPreview: !image });
+      sent.push(jid);
+      await new Promise((r2) => setTimeout(r2, 2500));
+    }
+    trackPost({ source: 'manual', text, mirror: 'Publicação manual', status: 'enviada', out: finalText, targets: sent, links: b.links });
+    return { ok: true, sent: sent.length, photo: !!image };
+  }));
 
   // Analytics
   const withNames = (d, jids) => {

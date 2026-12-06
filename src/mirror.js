@@ -267,7 +267,46 @@ export async function nameListItems(out, links) {
   return blocks.join('\n\n');
 }
 
-async function storePhoto(built, idx = 0) {
+// Foto automática da loja para uma oferta já convertida: colagem (vários produtos) ou arte/foto do produto
+export async function autoMedia(built, text, imgCfg = getConfig().images || {}) {
+  let media = null;
+  try {
+    // Vários produtos na mesma mensagem (cores, lista): monta uma colagem com as fotos de cada um,
+    // embaixo do seu cabeçalho. A mesma foto repetida entra uma vez só.
+    const fotos = [];
+    if (built.links.length > 1) {
+      for (let i = 0; i < built.links.length && fotos.length < 6; i++) {
+        const u = await storePhoto(built, i);
+        if (u && !fotos.includes(u)) fotos.push(u);
+      }
+    }
+    const asOffer = (u, extra = {}) => (String(u).startsWith('local:') ? { image_path: u.slice(6), ...extra } : { image_url: u, ...extra });
+    if (fotos.length > 1) {
+      const buf = await renderCollage(fotos.map((u, i) => asOffer(u, { id: 'esp' + i })), { format: 'whatsapp', minPrice: minPriceInText(text), requireImage: true });
+      if (buf?.length > 3000) media = { type: 'image', buffer: buf };
+    }
+    const imgUrl = media ? null : fotos[0] || await storePhoto(built);
+    if (imgUrl) {
+      let buf = null;
+      if (imgCfg.mode === 'arte') {
+        try {
+          buf = await renderArt(asOffer(imgUrl, { id: 'esp', title: built.title, price: built.price, store: built.links[0].store, requireImage: true }),
+            { template: imgCfg.template || 'cabecalho', format: 'whatsapp', watermark: !!imgCfg.watermark });
+        } catch (e) { console.error('[mirror] arte falhou:', e.message); }
+      }
+      if (!buf && String(imgUrl).startsWith('local:')) {
+        try { buf = fs.readFileSync(path.join(IMAGES_DIR, path.basename(imgUrl.slice(6)))); } catch { buf = null; }
+      } else if (!buf) {
+        const r = await safeFetch(imgUrl, { signal: AbortSignal.timeout(15000) });
+        buf = r.ok && /^image\//.test(r.headers.get('content-type') || 'image/') ? Buffer.from(await r.arrayBuffer()) : null;
+      }
+      if (buf && buf.length > 3000) media = { type: 'image', buffer: buf };
+    }
+  } catch { /* sem foto da loja: vai só o texto */ }
+  return media;
+}
+
+export async function storePhoto(built, idx = 0) {
   const first = built.links?.[idx];
   if (!first) return null;
   const url = first.final || first.from;
@@ -508,39 +547,7 @@ export class Mirrorer {
     }
     // Sem a foto do grupo: foto da loja (Amazon pelo código do produto, ML pela sua sessão), no seu template
     if (!media && !couponPost && m.media !== 'text' && m.storePhoto !== false && built.links?.length) {
-      try {
-        // Vários produtos na mesma mensagem (cores, lista): monta uma colagem com as fotos de cada um,
-        // embaixo do seu cabeçalho. A mesma foto repetida entra uma vez só.
-        const fotos = [];
-        if (built.links.length > 1) {
-          for (let i = 0; i < built.links.length && fotos.length < 6; i++) {
-            const u = await storePhoto(built, i);
-            if (u && !fotos.includes(u)) fotos.push(u);
-          }
-        }
-        const asOffer = (u, extra = {}) => (String(u).startsWith('local:') ? { image_path: u.slice(6), ...extra } : { image_url: u, ...extra });
-        if (fotos.length > 1) {
-          const buf = await renderCollage(fotos.map((u, i) => asOffer(u, { id: 'esp' + i })), { format: 'whatsapp', minPrice: minPriceInText(text), requireImage: true });
-          if (buf?.length > 3000) media = { type: 'image', buffer: buf };
-        }
-        const imgUrl = media ? null : fotos[0] || await storePhoto(built);
-        if (imgUrl) {
-          let buf = null;
-          if (imgCfg.mode === 'arte') {
-            try {
-              buf = await renderArt(asOffer(imgUrl, { id: 'esp', title: built.title, price: built.price, store: built.links[0].store, requireImage: true }),
-                { template: imgCfg.template || 'cabecalho', format: 'whatsapp', watermark: !!imgCfg.watermark });
-            } catch (e) { console.error('[mirror] arte falhou:', e.message); }
-          }
-          if (!buf && String(imgUrl).startsWith('local:')) {
-            try { buf = fs.readFileSync(path.join(IMAGES_DIR, path.basename(imgUrl.slice(6)))); } catch { buf = null; }
-          } else if (!buf) {
-            const r = await safeFetch(imgUrl, { signal: AbortSignal.timeout(15000) });
-            buf = r.ok && /^image\//.test(r.headers.get('content-type') || 'image/') ? Buffer.from(await r.arrayBuffer()) : null;
-          }
-          if (buf && buf.length > 3000) media = { type: 'image', buffer: buf };
-        }
-      } catch { /* sem foto da loja: vai só o texto */ }
+      media = await autoMedia(built, text, imgCfg);
     }
 
     // Sem foto não vai para o grupo: espera a foto chegar (até 30 min) e tenta de novo
