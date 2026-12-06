@@ -117,6 +117,12 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
       continue;
     }
     try {
+      // Link de perfil/grupo de quem postou (linktr.ee, Instagram, grupo de WhatsApp...): sai do post, nem tenta converter.
+      // (o linktr.ee de alguns grupos redireciona para a vitrine deles no ML e travava o post inteiro)
+      if (/chat\.whatsapp\.com|wa\.me\/|whatsapp\.com\/channel|t\.me\/|linktr\.ee|beacons\.ai|bio\.link|instagram\.com|tiktok\.com/i.test(u.url)) {
+        out = out.slice(0, u.index) + out.slice(u.index + u.raw.length);
+        continue;
+      }
       // Nome da oferta (para vitrines com vários produtos): o título do post, ou o rótulo logo antes do link em listas
       const near = text.slice(Math.max(0, u.index - 200), u.index).split('\n').map((l) => l.trim()).filter((l) => l && !/^👉?$/.test(l)).slice(-2).join(' ');
       const hint = splitMultiOffer(text) ? near : firstTitle(text);
