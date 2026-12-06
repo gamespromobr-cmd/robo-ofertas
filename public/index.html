@@ -5,6 +5,8 @@
 <meta name="robots" content="noindex,nofollow">
 <title>Robô de Ofertas | Games Promo</title>
 <link rel="stylesheet" href="static/app.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script>try{if(localStorage.getItem('tema')==='claro'||/[?&]tema=claro/.test(location.search))document.documentElement.classList.add('light')}catch{}</script>
 </head>
 <body>
 <div class="layout">
@@ -13,6 +15,7 @@
     <nav id="nav"></nav>
     <div class="side-foot">
       <div id="wa-chip" class="wa-chip">…</div>
+      <button class="btn ghost sm" id="theme-btn" title="Alternar tema claro/escuro" onclick="toggleTheme()">☀︎</button>
       <form method="post" action="logout"><button class="btn ghost sm">Sair</button></form>
     </div>
   </aside>

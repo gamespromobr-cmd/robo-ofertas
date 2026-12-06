@@ -1357,3 +1357,12 @@ async function render() {
     if (page === 'whatsapp' && before !== S.state.wa.status + S.state.wa.qr) render();
   }, 5000);
 })();
+
+// Tema claro (prévia): botão no rodapé do menu; fica salvo neste navegador
+function toggleTheme() {
+  const on = document.documentElement.classList.toggle('light');
+  try { localStorage.setItem('tema', on ? 'claro' : 'escuro'); } catch {}
+  const b = document.getElementById('theme-btn');
+  if (b) b.textContent = on ? '☾' : '☀︎';
+}
+(() => { const b = document.getElementById('theme-btn'); if (b && document.documentElement.classList.contains('light')) b.textContent = '☾'; })();
