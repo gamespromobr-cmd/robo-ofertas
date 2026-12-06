@@ -1,5 +1,7 @@
 import { recordParticipants, snapshotSizes } from './leads.js';
 import { tagLinksForGroup } from './analytics.js';
+import { getConfig } from './store.js';
+import { db as wdb, logEvent } from './db.js';
 // Conexão com o WhatsApp como "aparelho conectado" (Baileys).
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -139,6 +141,35 @@ export class WhatsApp {
     return map;
   }
 
+  // ---- Proteção dos seus grupos ----
+  async adminsOf(jid) {
+    this.adminCache ||= new Map();
+    const c = this.adminCache.get(jid);
+    if (c && Date.now() - c.at < 5 * 60000) return c.set;
+    const meta = await this.sock.groupMetadata(jid);
+    const set = new Set();
+    for (const p of meta.participants || []) if (p.admin) for (const id of [p.id, p.lid, p.phoneNumber]) if (id) set.add(jidNormalizedUser(id));
+    this.adminCache.set(jid, { at: Date.now(), set });
+    return set;
+  }
+  async protect(jid, msg, text) {
+    const cfg = getConfig().protection || {};
+    if (!(cfg.groups || []).includes(jid)) return;
+    const sender = msg.key.participant || msg.participant || '';
+    if (!sender) return;
+    const admins = await this.adminsOf(jid);
+    if (admins.has(jidNormalizedUser(sender)) || (msg.key.participantPn && admins.has(jidNormalizedUser(msg.key.participantPn)))) return;
+    const hasLink = /https?:\/\/|www\.|chat\.whatsapp\.com|wa\.me\//i.test(text || '');
+    const isMedia = !!(msg.message?.imageMessage || msg.message?.videoMessage || msg.message?.documentMessage || msg.message?.stickerMessage);
+    if (!hasLink && !(cfg.allMessages) && !(cfg.media && isMedia)) return;
+    await this.sock.sendMessage(jid, { delete: msg.key });
+    const who = String(msg.key.participantPn || sender).split('@')[0];
+    wdb.prepare('INSERT INTO protection_log (at, jid, sender, reason, preview) VALUES (?, ?, ?, ?, ?)').run(Date.now(), jid, `${who.slice(0, 4)}••••${who.slice(-4)}`,
+      hasLink ? 'link de quem não é admin' : isMedia ? 'mídia de quem não é admin' : 'mensagem de quem não é admin', String(text || '').slice(0, 120));
+    logEvent('protecao', 'mensagem apagada', { grupo: this.groups.get(jid)?.subject, motivo: hasLink ? 'link' : 'outra' });
+    return true;
+  }
+
   // ---- Gerenciamento dos seus grupos (só onde o número do robô é admin) ----
   adminOnly(jid) {
     if (!this.sock || this.status !== 'conectado') throw new Error('WhatsApp não conectado');
@@ -196,6 +227,10 @@ export class WhatsApp {
     if (!m) return;
     const text =
       m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.videoMessage?.caption || '';
+    // Proteção: nos seus grupos marcados, apaga mensagem com link/convite de quem não é admin
+    if (this.groups.get(jid)?.isAdmin) {
+      try { if (await this.protect(jid, msg, text)) return; } catch (e) { console.error('[proteção]', e.message); }
+    }
     let mediaType = m.imageMessage ? 'image' : m.videoMessage ? 'video' : null;
     let imageHash = null;
     if (m.imageMessage?.fileSha256) imageHash = Buffer.from(m.imageMessage.fileSha256).toString('hex');

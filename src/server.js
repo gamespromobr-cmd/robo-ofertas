@@ -527,6 +527,8 @@ export function createServer({ wa }) {
   r.post('/api/wa/manage/setting', h((req) => eachGroup(req.body.jids, (jid) => wa.setSetting(jid, String(req.body.setting)))));
   r.post('/api/wa/manage/approval', h((req) => eachGroup(req.body.jids, (jid) => wa.setApproval(jid, !!req.body.on))));
 
+  r.get('/api/wa/protection-log', h(() => db.prepare('SELECT * FROM protection_log ORDER BY at DESC LIMIT 100').all()));
+
   // Analytics
   const withNames = (d, jids) => {
     const names = {};

@@ -13,10 +13,9 @@ const NAV = [
   ['espelhamento', '⇄', 'Espelhamento'],
   ['postagens', '☷', 'Postagens'],
   ['analytics', '📈', 'Analytics'],
-  ['grupos', '👥', 'Leads e Grupos'],
   ['fila', '☰', 'Fila de Envios'],
   ['§', 'Configurações'],
-  ['whatsapp', '◉', 'WhatsApp e Grupos'],
+  ['whatsapp', '◉', 'WhatsApp'],
   ['lojas', '🏷', 'Programas de Afiliado'],
   ['templates', '✎', 'Templates'],
   ['config', '⚙', 'Configurações'],
@@ -831,7 +830,8 @@ async function cancelAll() { if (!confirm('Cancelar todos os envios pendentes?')
 async function retryQ(id) { await api('queue/retry/' + id, {}); render(); }
 
 // ---------- WhatsApp e Grupos ----------
-function pWhatsapp() {
+let wTab = 'numero';
+async function pWhatsapp() {
   const w = S.state.wa;
   const conn = w.status === 'conectado'
     ? `<div class="card"><h2>WhatsApp conectado ✔</h2><p>Número <b>${esc(w.me?.id.split('@')[0])}</b> · ${w.groups.length} grupos (${w.groups.filter((g) => g.isAdmin).length} como admin).</p>
@@ -846,15 +846,39 @@ function pWhatsapp() {
   const own = new Set([...(S.cfg.lists || []).flatMap((l) => l.jids), ...S.cfg.mirrors.flatMap((m) => m.targets)]);
   const inFeed = (g) => fs.has(g.jid) || (all && !g.isAdmin && !own.has(g.jid) && !excl.has(g.jid));
   const groups = w.groups || [];
-  return conn + (groups.length ? `<div class="card"><h2>Grupos</h2><label class="inline"><input type="checkbox" ${all ? 'checked' : ''} onchange="S.cfg.feedAllGroups=this.checked;saveCfg('Salvo ✔').then(render)"> <b>Monitorar no Feed todos os grupos em que o número não é admin</b></label>
+  const monit = groups.length ? `<div class="card"><h2>Grupos monitorados</h2><label class="inline"><input type="checkbox" ${all ? 'checked' : ''} onchange="S.cfg.feedAllGroups=this.checked;saveCfg('Salvo ✔').then(render)"> <b>Monitorar no Feed todos os grupos em que o número não é admin</b></label>
      <p class="muted">Quanto mais grupos de promoção o número do robô participar (de games, de tecnologia, de ofertas em geral), mais ofertas chegam no Feed, a qualquer hora. Seus grupos (onde ele é admin) nunca entram. Desmarque um grupo abaixo para tirá-lo do Feed.</p>
      <input type="text" placeholder="Buscar grupo…" oninput="filterRows(this)"><table id="g-table"><tr><th>Grupo</th><th>Membros</th><th>Admin</th><th>Monitorar no Feed</th><th title="Posts só de cupom (lista de cupons, cupom novo, cupom esgotado) deste grupo vão para os seus grupos. O cupom que vem dentro de uma oferta de produto sempre vai junto com ela, de qualquer grupo.">Copiar textos de cupom</th></tr>
      ${groups.map((g) => `<tr data-name="${esc(g.subject.toLowerCase())}"><td>${esc(g.subject)}</td><td>${g.size}</td><td>${g.isAdmin ? '✔' : ''}</td><td><input type="checkbox" ${inFeed(g) ? 'checked' : ''} onchange="toggleFeedSource('${g.jid}',this.checked)"></td><td>${g.isAdmin ? '' : `<input type="checkbox" ${(S.cfg.couponGroups || []).includes(g.jid) ? 'checked' : ''} onchange="toggleCouponGroup('${g.jid}',this.checked)">`}</td></tr>`).join('')}</table>
      <p class="muted"><b>Copiar textos de cupom:</b> marque só os grupos em que você confia para cupons (ex.: Desconto em Games). Posts que são só de cupom (lista de cupons, cupom novo, cupom esgotado) só vão para os seus grupos se vierem de um grupo marcado. O cupom escrito numa oferta de produto vai sempre junto com a oferta.</p></div>
-   <div class="card"><h2>Listas de disparo</h2><p class="muted">Junte seus grupos numa lista (ex.: "Todos os grupos de ofertas") e escolha a lista ao publicar, no Divulgador ou no Espelhamento: cada oferta sai em todos os grupos da lista, um depois do outro. Quando você abrir um grupo novo, é só colocá-lo na lista.</p>
+` : '<div class="card"><p class="muted">Conecte o WhatsApp para ver os grupos.</p></div>';
+  const listas = `<div class="card"><h2>Listas de disparo</h2><p class="muted">Junte seus grupos numa lista (ex.: "Todos os grupos de ofertas") e escolha a lista ao publicar, no Divulgador ou no Espelhamento: cada oferta sai em todos os grupos da lista, um depois do outro. Quando você abrir um grupo novo, é só colocá-lo na lista.</p>
      ${(S.cfg.lists || []).map((l, i) => `<div class="item"><b>${esc(l.name)}</b><small>${l.jids.length} grupos</small><button class="btn ghost sm" onclick="editList(${i})">Editar</button><button class="btn ghost sm" onclick="delList(${i})">✕</button></div>`).join('')}
-     <h3>Nova lista</h3><input type="text" id="l-name" placeholder="Nome da lista">${groupPicker('l-groups', [], { onlyAdmin: true })}<div class="btns"><button class="btn sec" onclick="addList()">Criar lista</button></div></div>` : '');
+     <h3>Nova lista</h3><input type="text" id="l-name" placeholder="Nome da lista">${groupPicker('l-groups', [], { onlyAdmin: true })}<div class="btns"><button class="btn sec" onclick="addList()">Criar lista</button></div></div>`;
+  const tabs = [['numero', '📱 Número conectado'], ['monitorados', '👀 Grupos monitorados'], ['listas', '📋 Listas de disparo'], ['leads', '📈 Leads'], ['gerenciar', '🛠 Gerenciar grupos'], ['protecao', '🛡 Proteção'], ['telegram', '✈ Telegram']];
+  const head = `<div class="an-tabs" style="flex-wrap:wrap">${tabs.map(([k, l]) => `<button class="${wTab === k ? 'on' : ''}" onclick="wTab='${k}';render()">${l}</button>`).join('')}</div>`;
+  if (wTab === 'numero') return head + conn;
+  if (wTab === 'monitorados') return head + monit;
+  if (wTab === 'listas') return head + listas;
+  if (wTab === 'leads' || wTab === 'gerenciar') { gQ.tab = wTab; return head + (await pGrupos(true)); }
+  if (wTab === 'protecao') return head + (await pProtecao());
+  return head + `<div class="card"><h2>Telegram</h2><p>Ainda não está ligado no robô. Dá para fazer: ler canais e grupos do Telegram como fonte de ofertas (igual aos grupos do WhatsApp) e publicar no seu canal. Me peça quando quiser que eu implemente.</p></div>`;
 }
+async function pProtecao() {
+  const p = S.cfg.protection || {};
+  const admin = (S.state?.wa.groups || []).filter((g) => g.isAdmin);
+  const log = await api('wa/protection-log');
+  return `<div class="card"><h2>Proteção contra spam</h2>
+    <p class="muted">Nos grupos marcados, o robô apaga na hora a mensagem de quem <b>não é admin</b> que tiver link ou convite de grupo (golpe, divulgação de outro grupo). Funciona porque o número do robô é admin desses grupos. Admins nunca são afetados.</p>
+    <table><tr><th>Proteger</th><th>Grupo</th><th>Membros</th></tr>${admin.map((g) => `<tr><td><input type="checkbox" ${(p.groups || []).includes(g.jid) ? 'checked' : ''} onchange="protToggle('${g.jid}',this.checked)"></td><td>${esc(g.subject)}</td><td>${g.size}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">O robô não é admin de nenhum grupo.</td></tr>'}</table>
+    <h3>O que apagar</h3>
+    <label class="inline"><input type="checkbox" checked disabled> Mensagens com link ou convite (sempre)</label>
+    <label class="inline"><input type="checkbox" ${p.media ? 'checked' : ''} onchange="protOpt('media',this.checked)"> Fotos, vídeos, figurinhas e arquivos</label>
+    <label class="inline"><input type="checkbox" ${p.allMessages ? 'checked' : ''} onchange="protOpt('allMessages',this.checked)"> Qualquer mensagem de quem não é admin</label></div>
+    <div class="card"><h2>Mensagens apagadas</h2>${log.length ? `<table><tr><th>Quando</th><th>Grupo</th><th>Quem</th><th>Motivo</th><th>Mensagem</th></tr>${log.map((l) => `<tr><td>${dt(l.at)}</td><td>${esc(groupName(l.jid))}</td><td>${esc(l.sender)}</td><td>${esc(l.reason)}</td><td class="muted">${esc(l.preview || '')}</td></tr>`).join('')}</table>` : '<p class="muted">Nenhuma mensagem apagada ainda.</p>'}</div>`;
+}
+async function protToggle(jid, on) { const p = S.cfg.protection || {}; const s = new Set(p.groups || []); if (on) s.add(jid); else s.delete(jid); S.cfg.protection = { ...p, groups: [...s] }; await saveCfg(on ? 'Proteção ligada neste grupo ✔' : 'Proteção desligada neste grupo'); }
+async function protOpt(k, on) { S.cfg.protection = { ...(S.cfg.protection || {}), [k]: on }; await saveCfg('Salvo ✔'); }
 function filterRows(inp) { const q = inp.value.toLowerCase(); document.querySelectorAll('#g-table tr[data-name]').forEach((r) => (r.style.display = r.dataset.name.includes(q) ? '' : 'none')); }
 async function toggleFeedSource(jid, on) {
   const s = new Set(S.cfg.feedSources || []); const x = new Set(S.cfg.feedExclude || []);
@@ -1343,9 +1367,9 @@ let gSel = new Set();
 function gSet(k, v) { gQ[k] = v; if (k === 'from' || k === 'to') gQ.preset = ''; render(); }
 function gPreset(p) { const now = Date.now(); gQ.preset = p; gQ.to = anIso(now); gQ.from = p === 'hoje' ? anIso(now) : p === 'mes' ? anIso(now).slice(0, 8) + '01' : anIso(now - (Number(p) - 1) * 86400000); render(); }
 const dur = (ms) => (ms == null ? '—' : ms < 3600000 ? `${Math.round(ms / 60000)} min` : ms < 86400000 ? `${Math.round(ms / 3600000)} h` : `${Math.round(ms / 86400000)} dias`);
-async function pGrupos() {
+async function pGrupos(noHead) {
   const tabs = [['leads', 'Leads (entradas e saídas)'], ['gerenciar', 'Gerenciar grupos']];
-  const head = `<div class="an-tabs">${tabs.map(([k, l]) => `<button class="${gQ.tab === k ? 'on' : ''}" onclick="gSet('tab','${k}')">${l}</button>`).join('')}</div>`;
+  const head = noHead ? '' : `<div class="an-tabs">${tabs.map(([k, l]) => `<button class="${gQ.tab === k ? 'on' : ''}" onclick="gSet('tab','${k}')">${l}</button>`).join('')}</div>`;
   if (gQ.tab === 'leads') {
     const d = await api('leads?' + new URLSearchParams({ from: gQ.from, to: gQ.to, jid: gQ.jid }));
     S.groupNames = { ...(S.groupNames || {}), ...(d.names || {}) };

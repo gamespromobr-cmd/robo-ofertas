@@ -98,7 +98,8 @@ addColumn('offers', 'note_text', 'TEXT'); // avisos que vieram com a oferta ("At
 db.exec('CREATE TABLE IF NOT EXISTS mirror_waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER, mirror_id TEXT, source TEXT, text TEXT)');
 addColumn('mirror_waiting', 'kind', "TEXT DEFAULT 'link'"); // link travado | foto
 addColumn('mirror_waiting', 'tries', 'INTEGER DEFAULT 0');
-addColumn('mirror_waiting', 'media_path', 'TEXT'); // imagem original do post (para usar quando ele for liberado)
+addColumn('mirror_waiting', 'media_path', 'TEXT');
+db.exec('CREATE TABLE IF NOT EXISTS protection_log (id INTEGER PRIMARY KEY, at INTEGER, jid TEXT, sender TEXT, reason TEXT, preview TEXT)'); // imagem original do post (para usar quando ele for liberado)
 addColumn('offers', 'bundle_key', 'TEXT'); // ofertas que vieram juntas num post com vários produtos
 addColumn('offers', 'list_label', 'TEXT'); // nome curto do item dentro da lista ("Digital + 2 Jogos")
 addColumn('offers', 'wp_post_id', 'INTEGER'); // oferta já publicada no site (não duplica)
