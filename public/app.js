@@ -12,6 +12,7 @@ const NAV = [
   ['divulgador', '⚡', 'Divulgador Automático'],
   ['espelhamento', '⇄', 'Espelhamento'],
   ['postagens', '☷', 'Postagens'],
+  ['analytics', '📈', 'Analytics'],
   ['fila', '☰', 'Fila de Envios'],
   ['§', 'Configurações'],
   ['whatsapp', '◉', 'WhatsApp e Grupos'],
@@ -1250,7 +1251,92 @@ async function postResolveAll(btn, id) {
   setTimeout(render, 1500);
 }
 
-const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, postagens: pPostagens, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
+// ---------- Analytics: desempenho (cliques), ofertas publicadas e espelhamentos ----------
+const anIso = (t) => new Date(t - 3 * 3600000).toISOString().slice(0, 10);
+let anQ = { tab: 'desempenho', preset: '7', from: anIso(Date.now() - 6 * 86400000), to: anIso(Date.now()), store: '', target: '', source: '' };
+function anPreset(p) {
+  const now = Date.now();
+  const d = 86400000;
+  anQ.preset = p;
+  anQ.to = anIso(now);
+  if (p === 'hoje') anQ.from = anIso(now);
+  else if (p === 'mes') anQ.from = anIso(now).slice(0, 8) + '01';
+  else anQ.from = anIso(now - (Number(p) - 1) * d);
+  render();
+}
+function anSet(k, v) { anQ[k] = v; if (k === 'from' || k === 'to') anQ.preset = ''; render(); }
+const anDay = (d) => d.slice(8, 10) + '/' + d.slice(5, 7);
+function anBars(list, keys, colors, tipFn, labelFn) {
+  const max = Math.max(1, ...list.map((x) => keys.reduce((a, k) => a + (x[k] || 0), 0)));
+  const every = Math.ceil(list.length / 15);
+  return `<div class="an-chart">${list.map((x) => `<div class="an-col" data-tip="${esc(tipFn(x))}">${keys.map((k, i) => `<span class="${colors[i]}" style="height:${((x[k] || 0) / max) * 100}%"></span>`).join('')}</div>`).join('')}</div>
+    <div class="an-axis">${list.map((x, i) => `<div>${i % every === 0 ? esc(labelFn(x, i)) : ''}</div>`).join('')}</div>`;
+}
+function anRank(list, { name, sub, img, val, valSub, share }) {
+  if (!list.length) return '<p class="muted">Nada neste período.</p>';
+  const max = Math.max(1, ...list.map((x) => x.n));
+  return `<div class="an-rank">${list.map((x, i) => {
+    const im = img ? img(x) : null;
+    return `<div class="an-row ${im === null ? 'noimg' : ''}"><span class="pos">${i + 1}</span>${im !== null ? (im ? `<img src="${esc(im)}" onerror="this.style.visibility='hidden'">` : '<span></span>') : ''}
+      <div class="nm"><b title="${esc(name(x))}">${esc(name(x))}</b>${sub ? `<span class="muted" style="font-size:12.5px">${esc(sub(x))}</span>` : ''}<div class="an-bar"><span style="width:${(x.n / max) * 100}%"></span></div></div>
+      <div class="val">${esc(String(val ? val(x) : x.n))}<small>${esc(valSub ? valSub(x) : (share !== false ? `${x.share}%` : ''))}</small></div></div>`;
+  }).join('')}</div>`;
+}
+async function pAnalytics() {
+  const base = { from: anQ.from, to: anQ.to };
+  const stat = (label, v, cls = '') => `<div class="pp-stat ${cls}" style="cursor:default"><span>${label}</span><b>${v}</b></div>`;
+  const tabs = [['desempenho', 'Desempenho'], ['ofertas', 'Ofertas'], ['espelhamentos', 'Espelhamentos']];
+  const presets = [['hoje', 'Hoje'], ['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['mes', 'Mês atual']];
+  const storeOpts = (sel) => `<option value="">Todas as lojas</option>${Object.entries(STORE_NAME || {}).map(([k, v]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}`;
+  const head = `<div class="an-tabs">${tabs.map(([k, l]) => `<button class="${anQ.tab === k ? 'on' : ''}" onclick="anSet('tab','${k}')">${l}</button>`).join('')}</div>
+    <div class="an-period">${presets.map(([k, l]) => `<button class="${anQ.preset === k ? 'on' : ''}" onclick="anPreset('${k}')">${l}</button>`).join('')}
+      <input type="date" value="${anQ.from}" onchange="anSet('from',this.value)"> até <input type="date" value="${anQ.to}" onchange="anSet('to',this.value)">
+      <button onclick="render()">↻ Atualizar</button></div>`;
+  const brlv = (v) => (v == null ? '—' : brl(v));
+  if (anQ.tab === 'desempenho') {
+    const d = await api('analytics/performance?' + new URLSearchParams({ ...base, store: anQ.store, target: anQ.target }));
+    S.groupNames = { ...(S.groupNames || {}), ...(d.names || {}) };
+    const gname = (j) => (j ? groupName(j) : 'Sem grupo identificado');
+    const tgtOpts = `<option value="">Todos os grupos de destino</option>${(S.state?.wa.groups || []).filter((g) => g.isAdmin).map((g) => `<option value="${esc(g.jid)}" ${anQ.target === g.jid ? 'selected' : ''}>${esc(g.subject)}</option>`).join('')}<option value="sem" ${anQ.target === 'sem' ? 'selected' : ''}>Sem grupo identificado</option>`;
+    return head + `<p class="muted" style="margin:0 0 12px">Os cliques nos seus links curtos (gamespromo.com.br/r/…): quais ofertas e grupos mais engajam, e em que dia e horário.</p>
+      <div class="an-filters"><select onchange="anSet('store',this.value)">${storeOpts(anQ.store)}</select><select onchange="anSet('target',this.value)">${tgtOpts}</select></div>
+      <div class="pp-stats">${stat('Cliques', d.total, 'ok')}${stat('Ofertas com cliques', d.offers)}${stat('Grupos com cliques', d.groupsCount)}${stat('Identificados por grupo', d.withGroup)}${stat('Sem grupo', d.withoutGroup)}${stat('Média por dia', d.perDay)}</div>
+      <div class="an-box"><h3>Cliques por dia</h3><p class="sub">Horário de Brasília.</p>${anBars(d.byDay, ['grupo', 'sem'], ['a', 'b'], (x) => `${anDay(x.d)}: ${x.grupo + x.sem} cliques`, (x) => anDay(x.d))}
+        <div class="an-legend"><span><i style="background:var(--accent)"></i>Identificados por grupo</span><span><i style="background:#4a5878"></i>Sem grupo identificado</span></div></div>
+      <div class="an-box"><h3>Cliques por hora do dia</h3><p class="sub">Somando todo o período: mostra os melhores horários para postar.</p>${anBars(d.byHour.map((x, h) => ({ ...x, h })), ['grupo', 'sem'], ['a', 'b'], (x) => `${String(x.h).padStart(2, '0')}h: ${x.grupo + x.sem} cliques`, (x) => `${String(x.h).padStart(2, '0')}h`)}</div>
+      <div class="an-box"><h3>Ofertas mais clicadas</h3><p class="sub">Até 50, por cliques no período.</p>${anRank(d.top, { name: (x) => x.title || x.code, sub: (x) => `${store(x.store) || ''}${x.price ? ' · ' + brl(x.price) : ''} · /r/${x.code}`, img: (x) => x.image_url || (x.image_path ? 'img/' + x.image_path : ''), val: (x) => `${x.n} cliques` })}</div>
+      <div class="an-two"><div class="an-box"><h3>Grupos de destino</h3><p class="sub">Use o filtro acima para ver um grupo só.</p>${anRank(d.groups, { name: (x) => gname(x.target) })}</div>
+        <div class="an-box"><h3>Lojas por cliques</h3><p class="sub">Participação de cada loja.</p>${anRank(d.stores, { name: (x) => store(x.store) || 'outra' })}</div></div>
+      <p class="an-note">Conta só os links que passam pelo seu encurtador (/r/…). Amazon e Mercado Livre vão direto para a loja (link.amazon, meli.la), e os cliques deles aparecem no painel de cada programa. Acessos de robôs e da prévia de link do WhatsApp não contam, e o mesmo aparelho clicando de novo em 30 s conta uma vez. Cliques "sem grupo" são de links enviados antes desta versão ou abertos fora do WhatsApp.</p>`;
+  }
+  if (anQ.tab === 'ofertas') {
+    const d = await api('analytics/published?' + new URLSearchParams({ ...base, store: anQ.store, source: anQ.source }));
+    S.groupNames = { ...(S.groupNames || {}), ...(d.names || {}) };
+    const srcOpts = `<option value="">Todos os grupos de origem</option>${d.sources.filter((x) => x.key).map((x) => `<option value="${esc(x.key)}" ${anQ.source === x.key ? 'selected' : ''}>${esc(groupName(x.key))}</option>`).join('')}`;
+    const avgSub = (x) => `${x.share}%${x.avg ? ' · média ' + brl(x.avg) : ''}`;
+    return head + `<p class="muted" style="margin:0 0 12px">Tudo o que foi publicado nos seus grupos (Fila de Envios + Espelhamento): quantas ofertas, de onde vieram e o ticket médio.</p>
+      <div class="an-filters"><select onchange="anSet('store',this.value)">${storeOpts(anQ.store)}</select><select onchange="anSet('source',this.value)">${srcOpts}</select></div>
+      <div class="pp-stats">${stat('Ofertas publicadas', d.total, 'ok')}${stat('Média por dia', d.perDay)}${stat('Lojas', d.storesCount)}${stat('Preço médio', brlv(d.avg))}${stat('Mediana', brlv(d.median))}${stat('Menor / maior', d.min == null ? '—' : `<span style="font-size:18px">${brl(d.min)} / ${brl(d.max)}</span>`)}</div>
+      <div class="an-box"><h3>Ofertas por dia</h3><p class="sub">Pela data de envio.</p>${anBars(d.byDay, ['n'], ['a'], (x) => `${anDay(x.d)}: ${x.n} ofertas`, (x) => anDay(x.d))}</div>
+      <div class="an-two"><div class="an-box"><h3>Lojas</h3><p class="sub">Quantidade, participação e preço médio.</p>${anRank(d.stores, { name: (x) => store(x.key) || 'outra', valSub: avgSub })}</div>
+        <div class="an-box"><h3>Origens</h3><p class="sub">Como a oferta chegou ao grupo.</p>${anRank(d.origins, { name: (x) => x.key, valSub: avgSub })}</div></div>
+      <div class="an-box"><h3>Grupos de origem</h3><p class="sub">De quais grupos vieram as ofertas publicadas.</p>${anRank(d.sources, { name: (x) => (x.key ? groupName(x.key) : 'Feito por você / sem grupo de origem'), valSub: avgSub })}</div>`;
+  }
+  const d = await api('analytics/mirroring?' + new URLSearchParams({ ...base, store: anQ.store, source: anQ.source }));
+  S.groupNames = { ...(S.groupNames || {}), ...(d.names || {}) };
+  const srcOpts = `<option value="">Todos os grupos de origem</option>${d.sources.filter((x) => x.key).map((x) => `<option value="${esc(x.key)}" ${anQ.source === x.key ? 'selected' : ''}>${esc(groupName(x.key))}</option>`).join('')}`;
+  return head + `<p class="muted" style="margin:0 0 12px">O espelhamento copia as mensagens dos grupos de origem para os seus grupos, trocando os links pelos seus. Aqui você vê quantas chegaram, quantas foram enviadas e quais grupos de origem rendem mais.</p>
+    <div class="an-filters"><select onchange="anSet('store',this.value)">${storeOpts(anQ.store)}</select><select onchange="anSet('source',this.value)">${srcOpts}</select></div>
+    <div class="pp-stats">${stat('Chegaram', d.received)}${stat('Enviadas', d.sent, 'ok')}${stat('Aproveitamento', d.rate + '%')}${stat('Enviadas por dia', d.perDay)}${stat('Aguardando', d.waiting, 'warn')}</div>
+    <div class="an-box"><h3>Por dia</h3><p class="sub">Mensagens que chegaram e as que foram enviadas.</p>${anBars(d.byDay.map((x) => ({ ...x, resto: x.chegaram - x.enviadas })), ['enviadas', 'resto'], ['a', 'b'], (x) => `${anDay(x.d)}: ${x.chegaram} chegaram, ${x.enviadas} enviadas`, (x) => anDay(x.d))}
+      <div class="an-legend"><span><i style="background:var(--accent)"></i>Enviadas</span><span><i style="background:#4a5878"></i>Não foram (ou aguardando)</span></div></div>
+    <div class="an-box"><h3>Grupos de origem</h3><p class="sub">Enviadas / chegaram e o aproveitamento de cada grupo.</p>${anRank(d.sources.map((x) => ({ ...x, n: x.sent })), { name: (x) => groupName(x.key), val: (x) => `${x.sent} de ${x.n}`, valSub: (x) => `${x.rate}% aproveitado` })}</div>
+    <div class="an-two"><div class="an-box"><h3>Lojas</h3><p class="sub">Enviadas por loja.</p>${anRank(d.stores.map((x) => ({ ...x, n: x.sent })), { name: (x) => store(x.key), val: (x) => x.sent, valSub: (x) => `${x.share}%` })}</div>
+      <div class="an-box"><h3>Seus grupos (destino)</h3><p class="sub">Para onde foram.</p>${anRank(d.targets, { name: (x) => groupName(x.key) })}</div></div>
+    <p class="an-note">Conta a partir de quando a aba Postagens começou a registrar (03/12).</p>`;
+}
+
+const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, postagens: pPostagens, analytics: pAnalytics, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
 async function render() {
   const fn = PAGES[page] || pInicio;
   const nav = NAV.find((n) => n[0] === page) || (page === 'shopee' ? [0, 0, 'Feed de Ofertas · Shopee'] : NAV[0]);

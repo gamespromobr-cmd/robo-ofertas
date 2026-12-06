@@ -10,6 +10,7 @@ import { getConfig, saveConfig, getHistory, getOffer } from './store.js';
 import { buildOffer, DEFAULT_MIRROR, listPosts } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener, blockedHosts } from './links.js';
 import { db, IMAGES_DIR, logEvent } from './db.js';
+import { recordClick, performance as anPerformance, published as anPublished, mirroring as anMirroring } from './analytics.js';
 import { listFeed, resolveOffer, addOffer, priceHistory, productKeyFor, fillStorePhoto, crossMatch, rememberLink } from './feed.js';
 import { ensureAffiliate, publishOffer, renderTemplate, getTemplate, enqueueText, queueSummary, storeLabel, buildList, publishList, photoPolicy, publicLink } from './publish.js';
 import { publishToWordpress, trashWordpressPost, wpState } from './wp.js';
@@ -149,8 +150,7 @@ export function createServer({ wa }) {
   app.get('/r/:code', (req, res) => {
     const l = db.prepare('SELECT * FROM short_links WHERE code = ?').get(req.params.code);
     if (!l) return res.status(404).send('Link não encontrado ou expirado.');
-    db.prepare('UPDATE short_links SET clicks = clicks + 1 WHERE code = ?').run(l.code);
-    db.prepare('INSERT INTO clicks (code, at) VALUES (?, ?)').run(l.code, Date.now());
+    try { recordClick(req, l.code); } catch (e) { console.error('[clique]', e.message); }
     res.set('cache-control', 'no-store');
     // Links antigos da Amazon que passavam pela página com botão: agora vão direto
     res.redirect(302, l.url);
@@ -494,6 +494,21 @@ export function createServer({ wa }) {
       topLinks: db.prepare('SELECT code, title, store, clicks FROM short_links ORDER BY clicks DESC LIMIT 8').all(),
       fila: queueSummary(),
     };
+  }));
+
+  // Analytics
+  const withNames = (d, jids) => {
+    const names = {};
+    for (const j of jids) { const g = j && wa.groups?.get?.(j); if (g?.subject) names[j] = g.subject; }
+    return { ...d, names };
+  };
+  r.get('/api/analytics/performance', h((req) => { const d = anPerformance(req.query); return withNames(d, d.groups.map((x) => x.target)); }));
+  r.get('/api/analytics/published', h((req) => { const d = anPublished(req.query); return withNames(d, d.sources.map((x) => x.key)); }));
+  r.get('/api/analytics/mirroring', h((req) => {
+    const d = anMirroring(req.query);
+    const names = {};
+    for (const j of [...d.sources.map((x) => x.key), ...d.targets.map((x) => x.key)]) { const g = wa.groups?.get?.(j); if (g?.subject) names[j] = g.subject; }
+    return { ...d, names };
   }));
 
   // Feed

@@ -1,3 +1,4 @@
+import { tagLinksForGroup } from './analytics.js';
 // Conexão com o WhatsApp como "aparelho conectado" (Baileys).
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -203,6 +204,7 @@ export class WhatsApp {
 
   async sendToGroup(jid, { text, image, video, linkPreview }) {
     if (!this.sock || this.status !== 'conectado') throw new Error('WhatsApp não conectado');
+    text = tagLinksForGroup(text, jid); // cliques ficam marcados com o grupo (Analytics)
     if (image) return this.sock.sendMessage(jid, { image, caption: text });
     if (video) return this.sock.sendMessage(jid, { video, caption: text });
     if (!linkPreview) return this.sock.sendMessage(jid, { text, linkPreview: null });
