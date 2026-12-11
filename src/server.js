@@ -913,7 +913,7 @@ export function createServer({ wa }) {
       if (!o) o = { id: 0, title: 'Controle Sem Fio DualSense Branco para PlayStation 5', price: 379.9, old_price: 499.9, coupon: 'GAMER10', installments: 'Em até 10x sem juros', badge: 'imperdivel' };
       const cfg = getConfig();
       if (o.source) o = photoPolicy(o);
-      const buf = await renderArt(o, { template: req.query.template || 'noite', format: req.query.format || 'whatsapp', watermark: req.query.watermark ? req.query.watermark === '1' : !!cfg.images?.watermark });
+      const buf = await renderArt(o, { template: req.query.template || 'noite', format: req.query.format || 'whatsapp', watermark: req.query.watermark ? req.query.watermark === '1' : !!cfg.images?.watermark, productSize: req.query.size || cfg.images?.productSize || 'grande' });
       res.type('png').set('cache-control', 'no-store').send(buf);
     } catch (e) {
       res.status(400).json({ error: e.message });

@@ -1010,6 +1010,10 @@ async function tplImagem() {
     <div><label>Template de arte padrão</label><select id="im-tpl">${arts.map((a) => `<option value="${a.key}" ${im.template === a.key ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div></div>
     <div class="row"><div><label>Foto que vem do grupo de origem</label><select id="im-gp"><option value="nao_usar" ${im.groupPhoto !== 'usar' ? 'selected' : ''}>Não usar (usa a foto da loja)</option><option value="usar" ${im.groupPhoto === 'usar' ? 'selected' : ''}>Usar a foto do post</option></select></div>
       <div><label>Imagem dos posts de cupom (novo cupom, cupom esgotado, campanha)</label><select id="im-cgp"><option value="usar" ${im.couponGroupPhoto !== 'nao' ? 'selected' : ''}>Usar a arte oficial da loja (prévia do link), nunca a arte do outro grupo</option><option value="nao" ${im.couponGroupPhoto === 'nao' ? 'selected' : ''}>Não usar (arte própria com o código)</option></select></div></div>
+    <div><label>Tamanho do produto na arte (template Foto + Cabeçalho)</label>
+    <div class="grid" style="grid-template-columns:repeat(3,minmax(0,200px));gap:10px;margin:6px 0 10px">
+     ${[['grande', 'Grande (atual)'], ['medio', 'Médio'], ['pequeno', 'Pequeno (mais margem)']].map(([k, n]) => { const cur = (im.productSize || 'grande') === k; return `<label style="cursor:pointer;border:2px solid ${cur ? 'var(--accent)' : 'var(--line)'};border-radius:10px;padding:6px;text-align:center"><img src="api/art/preview?template=cabecalho&format=whatsapp&size=${k}&t=${Date.now()}" style="width:100%;border-radius:6px"><div style="margin-top:4px"><input type="radio" name="im-size" value="${k}" ${cur ? 'checked' : ''}> ${n}</div></label>`; }).join('')}
+    </div></div>
     <p class="muted">Grupos como o Desconto em Games colocam a faixa deles (logo e QR code dos grupos deles) em cima de cada foto. Por isso o padrão é <b>não</b> repassar essa foto: o robô usa a foto da própria loja.</p>
     <div class="btns"><button class="btn" onclick="saveImagens()">Salvar</button></div></div>
    <div class="card"><h2>Cabeçalho (faixa no topo de cada oferta)</h2>
@@ -1029,7 +1033,7 @@ async function tplImagem() {
      <div class="row" style="grid-template-columns:1fr 1fr;align-items:start"><div><h3>Instagram (vertical)</h3><img src="api/art/preview?template=${sel}&format=instagram&watermark=${im.watermark ? 1 : 0}&t=${Date.now()}" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div>
      <div><h3>WhatsApp / Telegram</h3><img src="api/art/preview?template=${sel}&format=whatsapp&watermark=${im.watermark ? 1 : 0}&t=${Date.now()}" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div></div></div></div>`;
 }
-async function saveImagens() { S.cfg.images = { ...(S.cfg.images || {}), linkPreview: $('#im-prev').checked, watermark: $('#im-wm').checked, mode: $('#im-mode').value, template: $('#im-tpl').value, groupPhoto: $('#im-gp').value, couponGroupPhoto: $('#im-cgp').value }; await saveCfg(); render(); }
+async function saveImagens() { S.cfg.images = { ...(S.cfg.images || {}), linkPreview: $('#im-prev').checked, watermark: $('#im-wm').checked, mode: $('#im-mode').value, template: $('#im-tpl').value, groupPhoto: $('#im-gp').value, couponGroupPhoto: $('#im-cgp').value, productSize: document.querySelector('input[name=im-size]:checked')?.value || 'grande' }; await saveCfg(); render(); }
 async function uploadHeader(inp) {
   const f = inp.files[0]; if (!f) return;
   const data = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f); });

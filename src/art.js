@@ -114,8 +114,8 @@ const BADGE_TXT = { imperdivel: 'MENOR PREÇO JÁ VISTO', excelente: 'BAIXOU MUI
  * Gera a arte. format: 'whatsapp' (1080x1080) | 'instagram' (1080x1920).
  * Retorna o Buffer PNG.
  */
-export async function renderArt(offer, { template = 'noite', format = 'whatsapp', watermark = false, headline } = {}) {
-  if (template === 'cabecalho') return renderHeaderPhoto(offer, { format });
+export async function renderArt(offer, { template = 'noite', format = 'whatsapp', watermark = false, headline, productSize } = {}) {
+  if (template === 'cabecalho') return renderHeaderPhoto(offer, { format, productSize });
   const t = ART_TEMPLATES[template] || ART_TEMPLATES.noite;
   const W = 1080;
   const H = format === 'instagram' ? 1920 : 1080;
@@ -398,7 +398,9 @@ export async function headerImage(preset = headerChoice()) {
 export function clearHeaderCache() { headerCache = { key: null, img: null }; }
 
 // Faixa no topo, fundo branco e a foto do produto embaixo (WhatsApp 1080x1080; Instagram 1080x1920 com nome e preço)
-async function renderHeaderPhoto(offer, { format = 'whatsapp' } = {}) {
+// productSize: 'grande' (ocupa a área toda) | 'medio' | 'pequeno' (mais margem branca em volta)
+export const PRODUCT_SIZES = { grande: 1, medio: 0.78, pequeno: 0.6 };
+async function renderHeaderPhoto(offer, { format = 'whatsapp', productSize = 'grande' } = {}) {
   const ig = format === 'instagram';
   const W = 1080;
   const H = ig ? 1920 : 1080;
@@ -413,7 +415,12 @@ async function renderHeaderPhoto(offer, { format = 'whatsapp' } = {}) {
   const hh = Math.min(H * 0.32, (header.height / header.width) * W);
   ctx.drawImage(header, 0, 0, W, hh);
   const photoBottom = ig ? 1340 : H - 50;
-  if (img) drawContain(ctx, img, 60, hh + 40, W - 120, photoBottom - hh - 60, 3);
+  if (img) {
+    const k = PRODUCT_SIZES[productSize] || 1;
+    const bw = W - 120, bh = photoBottom - hh - 60;
+    const w = bw * k, h = bh * k;
+    drawContain(ctx, img, 60 + (bw - w) / 2, hh + 40 + (bh - h) / 2, w, h, 3 * k);
+  }
   if (ig) {
     let y = 1390;
     ctx.fillStyle = '#0B1220';

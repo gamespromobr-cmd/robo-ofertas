@@ -297,7 +297,7 @@ export async function autoMedia(built, text, imgCfg = getConfig().images || {}) 
       if (imgCfg.mode === 'arte') {
         try {
           buf = await renderArt(asOffer(imgUrl, { id: 'esp', title: built.title, price: built.price, store: built.links[0].store, requireImage: true }),
-            { template: imgCfg.template || 'cabecalho', format: 'whatsapp', watermark: !!imgCfg.watermark });
+            { template: imgCfg.template || 'cabecalho', format: 'whatsapp', watermark: !!imgCfg.watermark, productSize: imgCfg.productSize || 'grande' });
         } catch (e) { console.error('[mirror] arte falhou:', e.message); }
       }
       if (!buf && String(imgUrl).startsWith('local:')) {
