@@ -458,7 +458,7 @@ export class Mirrorer {
       // Em post de campanha/cupom, a prévia costuma ser a arte da loja (Natal Amazon, 12.12 Shopee): essa pode ir.
       // Prévia do site do concorrente (desconto.games, descpromo...) não, porque traz a marca deles.
       const campPreview = fromPreview && getMedia && !LOCKED_HOST.test(String(previewUrl || '')) && (detectCampaign(text) || couponPostKind(text));
-      const item = { m, text, getMedia: campPreview ? (previewHQ || getMedia) : fromPreview ? null : getMedia, mediaType: fromPreview && !campPreview ? null : mediaType, imageHash, source };
+      const item = { m, text, getMedia: campPreview ? (previewHQ || getMedia) : fromPreview ? null : getMedia, mediaType: fromPreview && !campPreview ? null : mediaType, imageHash, source, storePreview: !!campPreview };
       const intervalMs = Number(m.intervalMin || 0) * 60000;
       if (!intervalMs) {
         this.enqueue(item);
@@ -497,7 +497,7 @@ export class Mirrorer {
     this.queue = this.queue.then(() => this.process(item)).catch((e) => console.error('[mirror]', e));
   }
 
-  async process({ m, text, getMedia, mediaType, imageHash, source, photoWait }) {
+  async process({ m, text, getMedia, mediaType, imageHash, source, photoWait, storePreview }) {
     const cfg = getConfig();
     // Tira a divulgação do grupo de origem (marque-nos nas redes, siga, entre no grupo, assinatura repetida)
     try { text = (await import('./promo.js')).stripPromo(text, source); } catch { /* segue */ }
@@ -531,13 +531,19 @@ export class Mirrorer {
     // vai a mesma imagem (desligue em Templates → Imagem do cupom → Não usar)
     const couponPost = couponPostKind(text);
     const isCampOrCoupon = !!(couponPost || detectCampaign(text));
-    const useGroupImage = imgCfg.groupPhoto === 'usar' || (isCampOrCoupon && imgCfg.couponGroupPhoto !== 'nao' && mediaType === 'image');
+    // Imagem anexada pelo grupo de origem = arte DELES (logo, faixa, QR): nunca vai, nem em post de cupom.
+    // Só passa a prévia do link da PRÓPRIA LOJA (arte oficial Amazon/Shopee/ML), que não tem marca de ninguém.
+    const useGroupImage = imgCfg.groupPhoto === 'usar' || (isCampOrCoupon && storePreview && imgCfg.couponGroupPhoto !== 'nao' && mediaType === 'image');
     if (m.media !== 'text' && getMedia && mediaType && (mediaType === 'video' || useGroupImage)) {
       try {
         media = { type: mediaType, buffer: await getMedia() };
       } catch (e) {
         console.error('[mirror] falha ao baixar mídia:', e.message);
       }
+    }
+    // Cupom/campanha com produtos (lista de jogos com cupom, controles...): foto/colagem dos produtos no seu modelo
+    if (!media && isCampOrCoupon && m.media !== 'text' && m.storePhoto !== false && built.links?.length) {
+      try { media = await autoMedia(built, text, imgCfg); } catch { media = null; }
     }
     // Campanha / notícia: arte própria (título, loja, cupons) no lugar da arte do outro grupo
     let camp = !media && m.media !== 'text' ? detectCampaign(text) : null;
