@@ -874,14 +874,39 @@ async function pWhatsapp() {
   const listas = `<div class="card"><h2>Listas de disparo</h2><p class="muted">Junte seus grupos numa lista (ex.: "Todos os grupos de ofertas") e escolha a lista ao publicar, no Divulgador ou no Espelhamento: cada oferta sai em todos os grupos da lista, um depois do outro. Quando você abrir um grupo novo, é só colocá-lo na lista.</p>
      ${(S.cfg.lists || []).map((l, i) => `<div class="item"><b>${esc(l.name)}</b><small>${l.jids.length} grupos</small><button class="btn ghost sm" onclick="editList(${i})">Editar</button><button class="btn ghost sm" onclick="delList(${i})">✕</button></div>`).join('')}
      <h3>Nova lista</h3><input type="text" id="l-name" placeholder="Nome da lista">${groupPicker('l-groups', [], { onlyAdmin: true })}<div class="btns"><button class="btn sec" onclick="addList()">Criar lista</button></div></div>`;
-  const tabs = [['numero', '📱 Número conectado'], ['monitorados', '👀 Grupos monitorados'], ['listas', '📋 Listas de disparo'], ['leads', '📈 Leads'], ['gerenciar', '🛠 Gerenciar grupos'], ['protecao', '🛡 Proteção'], ['telegram', '✈ Telegram']];
+  const tabs = [['numero', '📱 Número conectado'], ['monitorados', '👀 Grupos monitorados'], ['listas', '📋 Listas de disparo'], ['leads', '📈 Leads'], ['gerenciar', '🛠 Gerenciar grupos'], ['protecao', '🛡 Proteção'], ['privado', '🤖 Robô no privado'], ['telegram', '✈ Telegram']];
   const head = `<div class="an-tabs" style="flex-wrap:wrap">${tabs.map(([k, l]) => `<button class="${wTab === k ? 'on' : ''}" onclick="wTab='${k}';render()">${l}</button>`).join('')}</div>`;
   if (wTab === 'numero') return head + conn;
   if (wTab === 'monitorados') return head + monit;
   if (wTab === 'listas') return head + listas;
   if (wTab === 'leads' || wTab === 'gerenciar') { gQ.tab = wTab; return head + (await pGrupos(true)); }
   if (wTab === 'protecao') return head + (await pProtecao());
+  if (wTab === 'privado') return head + pPrivado();
   return head + `<div class="card"><h2>Telegram</h2><p>Ainda não está ligado no robô. Dá para fazer: ler canais e grupos do Telegram como fonte de ofertas (igual aos grupos do WhatsApp) e publicar no seu canal. Me peça quando quiser que eu implemente.</p></div>`;
+}
+function pPrivado() {
+  const c = S.cfg.chatBot || {};
+  const nums = (c.numbers || []).join('\n');
+  const alertPhone = S.cfg.alerts?.phone || '';
+  const def = c.targets?.length ? c.targets : [...new Set(S.cfg.mirrors.filter((m) => m.enabled).flatMap((m) => m.targets))];
+  const me = S.state.wa.me?.id?.split('@')[0]?.split(':')[0] || 'do robô';
+  return `<div class="card"><h2>🤖 Robô no privado</h2>
+    <p>Mande ou encaminhe uma oferta para o número do robô (<b>${esc(me)}</b>) no WhatsApp. Ele troca os links pelos seus, monta a imagem, te devolve a <b>prévia</b> e pergunta em qual grupo postar. Você responde <b>1</b>, <b>1,2</b>, <b>T</b> (todos) ou <b>X</b> (cancelar).</p>
+    <ul class="muted"><li><b>Só o link</b> do produto: ele busca o nome, o preço e a foto na loja e monta a oferta.</li>
+    <li><b>Mensagem encaminhada</b> de outro grupo: lê tudo, troca os links e usa a foto da loja (a foto do outro grupo tem a marca deles).</li>
+    <li>Mandou uma <b>foto sua</b> (não encaminhada)? Ela vira a imagem da oferta.</li>
+    <li>Link travado (desconto.games): ele avisa para resolver no Feed (🔓).</li></ul>
+    <label class="inline"><input type="checkbox" id="cb-on" ${c.enabled !== false ? 'checked' : ''}> Ligado</label>
+    <label>Números que podem mandar ofertas (um por linha, com DDD)</label>
+    <textarea id="cb-nums" rows="3" placeholder="${esc(alertPhone || '5562999999999')}">${esc(nums)}</textarea>
+    <p class="muted">${alertPhone ? `Vazio = usa o seu número de alertas (${esc(alertPhone)}).` : 'Coloque o seu número pessoal. Mensagens de outros números são ignoradas.'}</p>
+    <label>Grupos que aparecem para escolher (em ordem)</label>${groupPicker('cb-groups', def, { onlyAdmin: true })}
+    <label class="inline"><input type="checkbox" id="cb-auto" ${c.autoSend ? 'checked' : ''}> Postar direto, sem prévia (vai para todos os grupos acima)</label>
+    <div class="btns"><button class="btn" onclick="savePrivado()">Salvar</button></div></div>`;
+}
+async function savePrivado() {
+  S.cfg.chatBot = { enabled: $('#cb-on').checked, numbers: $('#cb-nums').value.split(/\n|,/).map((x) => x.replace(/\D/g, '')).filter((x) => x.length >= 10), targets: pickedGroups('cb-groups'), autoSend: $('#cb-auto').checked };
+  await saveCfg('Robô no privado salvo ✔'); render();
 }
 async function pProtecao() {
   const p = S.cfg.protection || {};

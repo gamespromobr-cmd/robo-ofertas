@@ -221,6 +221,7 @@ export class WhatsApp {
 
   async handleMessage(msg) {
     const jid = msg.key?.remoteJid;
+    if (jid && (jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid'))) return this.handlePrivate(msg);
     if (!jid || !jid.endsWith('@g.us') && !jid.endsWith('@newsletter')) return;
     if (msg.key.fromMe) return; // não reprocessa o que nós mesmos mandamos
     const m = unwrap(msg.message);
@@ -277,6 +278,36 @@ export class WhatsApp {
       return getMedia();
     } : null;
     await this.onGroupMessage({ source: jid, text, mediaType, getMedia, imageHash, fromPreview, storePreview, previewUrl, previewHQ, raw: msg });
+  }
+
+  // Robô no privado: você manda/encaminha uma oferta para o número do robô e ele posta no grupo
+  async handlePrivate(msg) {
+    const jid = msg.key.remoteJid;
+    this.botSent ||= new Set();
+    if (this.botSent.has(msg.key.id)) return; // resposta do próprio robô
+    const isSelf = !!msg.key.fromMe && this.isMe(jid);
+    if (msg.key.fromMe && !isSelf) return;
+    const { isAllowedSender, handlePrivate } = await import('./chatbot.js');
+    const phone = msg.key.remoteJidAlt || msg.key.senderPn || jid;
+    if (!isAllowedSender(phone, isSelf)) return;
+    const m = unwrap(msg.message);
+    if (!m) return;
+    const text = m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.videoMessage?.caption || '';
+    const ctx = m.extendedTextMessage?.contextInfo || m.imageMessage?.contextInfo || {};
+    const mediaType = m.imageMessage ? 'image' : null;
+    const getMedia = mediaType ? () => downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: this.sock.updateMediaMessage }) : null;
+    const reply = async (t, image, plain) => {
+      const content = image ? { image, caption: t } : { text: plain ? t : `🤖 ${t}` };
+      const r = await this.sock.sendMessage(jid, content);
+      if (r?.key?.id) { this.botSent.add(r.key.id); if (this.botSent.size > 500) this.botSent.delete(this.botSent.values().next().value); }
+      return r;
+    };
+    try {
+      await handlePrivate(this, { jid, text, mediaType, getMedia, forwarded: !!ctx.isForwarded }, reply);
+    } catch (e) {
+      console.error('[robô privado]', e);
+      await reply(`Deu erro: ${e.message}`).catch(() => {});
+    }
   }
 
   async sendToGroup(jid, { text, image, video, linkPreview }) {
