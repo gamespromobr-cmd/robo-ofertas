@@ -461,6 +461,7 @@ export function createServer({ wa }) {
       if (c && typeof c === 'object') delete c.csrf;
     }
     if (cfg.credentials?.mlApi) cfg.credentials.mlApi = { clientId: cfg.credentials.mlApi.clientId || '' };
+    if (cfg.ai?.apiKey) cfg.ai.apiKey = KEEP;
     return cfg;
   };
   r.get('/api/config', h(() => masked()));
@@ -474,6 +475,7 @@ export function createServer({ wa }) {
       if (c && typeof c === 'object') for (const f of ['csrf', 'userAgent', 'listUrl']) { if (cur.credentials?.[k]?.[f]) c[f] = cur.credentials[k][f]; }
     }
     next.credentials.mlApi = cur.credentials?.mlApi || {};
+    if (next.ai && next.ai.apiKey === KEEP) next.ai.apiKey = cur.ai?.apiKey || '';
     next.mirrors = (next.mirrors || []).map((m) => ({ ...DEFAULT_MIRROR, ...m, id: m.id || crypto.randomUUID() }));
     next.lists = (next.lists || []).map((l) => ({ ...l, id: l.id || crypto.randomUUID() }));
     saveConfig(next);
@@ -664,6 +666,27 @@ export function createServer({ wa }) {
   });
 
   r.get('/api/connections', h(() => conn));
+  // Feed Espelhamento + IA que você ensina
+  r.get('/api/ai/rules', h(async () => { const a = await import('./ai.js'); const c = a.aiConfig(); return { rules: a.listRules(), configured: !!c.key, provider: c.provider, model: c.model, providers: a.PROVIDERS }; }));
+  r.post('/api/ai/rules', h(async (req) => (await import('./ai.js')).addRule(req.body)));
+  r.delete('/api/ai/rules/:id', h(async (req) => (await import('./ai.js')).delRule(req.params.id)));
+  r.post('/api/ai/chat', h(async (req) => {
+    const { db: d } = await import('./db.js');
+    const post = d.prepare('SELECT * FROM mirror_posts WHERE id = ?').get(Number(req.body.postId));
+    if (!post) throw new Error('postagem não encontrada');
+    const { origImageName } = await import('./mirror.js');
+    const f = path.join(IMAGES_DIR, origImageName(post.key));
+    const image = fs.existsSync(f) ? fs.readFileSync(f) : null;
+    return (await import('./ai.js')).chatAboutPost({ post: { ...post, text: post.orig_text || post.text }, history: req.body.history || [], message: req.body.message, image });
+  }));
+  r.get('/api/ai/orig-image/:id', (req, res) => {
+    import('./mirror.js').then(({ origImageName }) => {
+      const post = db.prepare('SELECT key FROM mirror_posts WHERE id = ?').get(Number(req.params.id));
+      const f = post && path.join(IMAGES_DIR, origImageName(post.key));
+      if (!f || !fs.existsSync(f)) return res.status(404).end();
+      res.set('cache-control', 'private, max-age=86400').type('jpg').send(fs.readFileSync(f));
+    });
+  });
   r.get('/api/mcp', h((req) => ({ url: `${req.protocol}://${req.get('host')}${BASE}/mcp/${mcpToken()}` })));
   r.post('/api/mcp/rotate', h((req) => ({ url: `${req.protocol}://${req.get('host')}${BASE}/mcp/${mcpToken({ rotate: true })}` })));
   r.get('/api/promo-lines', h(async () => ({ items: (await import('./promo.js')).promoStats(), phrases: getConfig().stripPhrases || [] })));

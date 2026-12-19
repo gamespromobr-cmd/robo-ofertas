@@ -134,8 +134,8 @@ export async function buildOffer(text, mirror, cfg = getConfig()) {
       const hint = splitMultiOffer(text) ? near : firstTitle(text);
       const r = await convertLink(rememberedFinal(u.url) || u.url, cfg.credentials, { enabledStores: m.stores, awinMap, hint });
       if (r.store && !r.skipped && r.url) {
-        // Link já curto da loja (meli.la, link.amazon...) vai como está; link longo sai curto pelo seu domínio
-        let finalLink = isShortener(r.url) ? r.url : publicLink(r.url, { store: r.store, id: null, title: null });
+        // Segue o que você escolheu em Programas de Afiliado: pelo seu domínio (gamespromo.com.br/r/…) ou direto da loja
+        let finalLink = publicLink(r.url, { store: r.store, id: null, title: null });
         if (r.store !== 'amazon' && (m.offerPage || []).includes(r.store) && cfg.profile.offerPageBase) {
           const id = crypto.randomBytes(5).toString('base64url');
           saveOffer(id, { url: r.url, store: r.store, text: stripUrls(text), price: parsePrice(text) });
@@ -360,6 +360,9 @@ mdb.exec(`CREATE TABLE IF NOT EXISTS mirror_posts (
   id INTEGER PRIMARY KEY, key TEXT UNIQUE, at INTEGER, updated_at INTEGER, mirror TEXT, source TEXT,
   status TEXT, reason TEXT, text TEXT, out_text TEXT, targets TEXT, links TEXT, steps TEXT)`);
 mdb.exec('CREATE INDEX IF NOT EXISTS mirror_posts_at ON mirror_posts(at)');
+try { mdb.exec('ALTER TABLE mirror_posts ADD COLUMN orig_text TEXT'); } catch { /* já existe */ }
+const origTexts = new Map(); // postKey(texto limpo) -> texto original completo
+export const origImageName = (key) => `orig-${key}.jpg`;
 const postKey = (source, text) => crypto.createHash('sha1').update(`${source || ''}|${String(text || '').replace(/\s+/g, ' ').trim().slice(0, 600)}`).digest('hex');
 export function trackPost({ source, text, mirror, status, reason, out, targets, links, target }) {
   try {
@@ -368,9 +371,9 @@ export function trackPost({ source, text, mirror, status, reason, out, targets, 
     const old = mdb.prepare('SELECT * FROM mirror_posts WHERE key = ?').get(key);
     const step = { at: now, status, reason: reason || '', target: target || '' };
     if (!old) {
-      mdb.prepare(`INSERT INTO mirror_posts (key, at, updated_at, mirror, source, status, reason, text, out_text, targets, links, steps)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(key, now, now, mirror || '', source || '', status, reason || '', String(text || '').slice(0, 2000),
-        out ? String(out).slice(0, 2000) : null, JSON.stringify(targets || []), JSON.stringify((links || []).map((l) => ({ store: l.store, to: l.to }))), JSON.stringify([step]));
+      mdb.prepare(`INSERT INTO mirror_posts (key, at, updated_at, mirror, source, status, reason, text, out_text, targets, links, steps, orig_text)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(key, now, now, mirror || '', source || '', status, reason || '', String(text || '').slice(0, 2000),
+        out ? String(out).slice(0, 2000) : null, JSON.stringify(targets || []), JSON.stringify((links || []).map((l) => ({ store: l.store, to: l.to }))), JSON.stringify([step]), origTexts.get(key)?.slice(0, 3000) || null);
       return;
     }
     const steps = JSON.parse(old.steps || '[]').concat(step).slice(-12);
@@ -392,9 +395,10 @@ export function listPosts({ status = '', source = '', q = '', hours = 24, limit 
   const counts = Object.fromEntries(mdb.prepare('SELECT status, COUNT(*) n FROM mirror_posts WHERE at > ? GROUP BY status').all(args[0]).map((r) => [r.status, r.n]));
   const bySource = mdb.prepare("SELECT source, COUNT(*) n, SUM(status = 'enviada') sent FROM mirror_posts WHERE at > ? GROUP BY source").all(args[0]);
   mdb.prepare('DELETE FROM mirror_posts WHERE at < ?').run(Date.now() - 15 * 86400000);
+  if (Math.random() < 0.1) { try { for (const f of fs.readdirSync(IMAGES_DIR)) if (f.startsWith('orig-') && fs.statSync(path.join(IMAGES_DIR, f)).mtimeMs < Date.now() - 7 * 86400000) fs.unlinkSync(path.join(IMAGES_DIR, f)); } catch { /* limpeza */ } }
   // Links travados de cada mensagem (e se já foram resolvidos): dá para resolver direto na aba Postagens
   const lockedOf = (t) => [...new Set(extractUrls(t || '').filter((u) => LOCKED_HOST.test(u.url)).map((u) => u.url))].map((u) => ({ url: u, resolved: !!rememberedFinal(u) }));
-  return { rows: rows.map((r) => ({ ...r, targets: JSON.parse(r.targets || '[]'), links: JSON.parse(r.links || '[]'), steps: JSON.parse(r.steps || '[]'), locked: lockedOf(r.text) })), counts, bySource };
+  return { rows: rows.map((r) => ({ ...r, image: fs.existsSync(path.join(IMAGES_DIR, origImageName(r.key))), targets: JSON.parse(r.targets || '[]'), links: JSON.parse(r.links || '[]'), steps: JSON.parse(r.steps || '[]'), locked: lockedOf(r.text) })), counts, bySource };
 }
 
 export class Mirrorer {
@@ -458,7 +462,7 @@ export class Mirrorer {
       // Em post de campanha/cupom, a prévia costuma ser a arte da loja (Natal Amazon, 12.12 Shopee): essa pode ir.
       // Prévia do site do concorrente (desconto.games, descpromo...) não, porque traz a marca deles.
       const campPreview = fromPreview && getMedia && !LOCKED_HOST.test(String(previewUrl || '')) && (detectCampaign(text) || couponPostKind(text));
-      const item = { m, text, getMedia: campPreview ? (previewHQ || getMedia) : fromPreview ? null : getMedia, mediaType: fromPreview && !campPreview ? null : mediaType, imageHash, source, storePreview: !!campPreview };
+      const item = { m, text, getMedia: campPreview ? (previewHQ || getMedia) : fromPreview ? null : getMedia, mediaType: fromPreview && !campPreview ? null : mediaType, imageHash, source, storePreview: !!campPreview, origMedia: mediaType === 'image' ? (previewHQ || getMedia) : null };
       const intervalMs = Number(m.intervalMin || 0) * 60000;
       if (!intervalMs) {
         this.enqueue(item);
@@ -497,10 +501,29 @@ export class Mirrorer {
     this.queue = this.queue.then(() => this.process(item)).catch((e) => console.error('[mirror]', e));
   }
 
-  async process({ m, text, getMedia, mediaType, imageHash, source, photoWait, storePreview }) {
+  async process({ m, text, getMedia, mediaType, imageHash, source, photoWait, storePreview, origMedia }) {
     const cfg = getConfig();
+    const original = text;
+    // Regras que você ensinou à IA (Feed Espelhamento): o que manter/tirar e quando usar a imagem do grupo
+    let aiKeep = new Set();
+    let aiKeepImage = false;
+    if (!photoWait) {
+      try {
+        const r = await (await import('./ai.js')).applyRules({ source, text, getImage: origMedia || getMedia });
+        if (r) { text = r.text; aiKeep = r.keep; aiKeepImage = r.keepImage; }
+      } catch (e) { console.error('[ia]', e.message); }
+    }
     // Tira a divulgação do grupo de origem (marque-nos nas redes, siga, entre no grupo, assinatura repetida)
-    try { text = (await import('./promo.js')).stripPromo(text, source); } catch { /* segue */ }
+    try { text = (await import('./promo.js')).stripPromo(text, source, aiKeep); } catch { /* segue */ }
+    // Feed Espelhamento: guarda a mensagem original completa e a imagem dela (para você ver e ensinar a IA)
+    try {
+      const k = postKey(source, text);
+      origTexts.set(k, original);
+      if (origTexts.size > 300) origTexts.delete(origTexts.keys().next().value);
+      const file = path.join(IMAGES_DIR, origImageName(k));
+      const src = origMedia || (mediaType === 'image' ? getMedia : null);
+      if (src && !fs.existsSync(file)) src().then((b) => b?.length && fs.writeFileSync(file, b)).catch(() => {});
+    } catch { /* só registro */ }
     const preview = text?.slice(0, 160);
     // Posts de cupom (cupom novo, lista de cupons, cupom esgotado, campanha com cupom) só saem dos grupos que você escolheu
     // em "Cupons: de quais grupos publicar"; dos outros, o resto (ofertas de produto) continua saindo normalmente
@@ -533,7 +556,8 @@ export class Mirrorer {
     const isCampOrCoupon = !!(couponPost || detectCampaign(text));
     // Imagem anexada pelo grupo de origem = arte DELES (logo, faixa, QR): nunca vai, nem em post de cupom.
     // Só passa a prévia do link da PRÓPRIA LOJA (arte oficial Amazon/Shopee/ML), que não tem marca de ninguém.
-    const useGroupImage = imgCfg.groupPhoto === 'usar' || (isCampOrCoupon && storePreview && imgCfg.couponGroupPhoto !== 'nao' && mediaType === 'image');
+    const useGroupImage = aiKeepImage || imgCfg.groupPhoto === 'usar' || (isCampOrCoupon && storePreview && imgCfg.couponGroupPhoto !== 'nao' && mediaType === 'image');
+    if (aiKeepImage && !getMedia && origMedia) { getMedia = origMedia; mediaType = 'image'; }
     if (m.media !== 'text' && getMedia && mediaType && (mediaType === 'video' || useGroupImage)) {
       try {
         media = { type: mediaType, buffer: await getMedia() };

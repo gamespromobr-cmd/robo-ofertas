@@ -64,11 +64,12 @@ export function isPromoLine(line, sourceSet = new Set(), ctx = null) {
 }
 
 // Devolve o texto sem as linhas de divulgação do grupo de origem
-export function stripPromo(text, source) {
+export function stripPromo(text, source, keep = new Set()) {
   if (!text) return text;
   const set = learned(source);
   const lines = String(text).split('\n');
-  let out = lines.filter((l, i) => !isPromoLine(l, set, { lines, i }));
+  // keep: linhas que a IA (regras que você ensinou) mandou manter
+  let out = lines.filter((l, i) => keep.has(l.trim()) || !isPromoLine(l, set, { lines, i }));
   // Sobra de formatação que ficou sozinha ("_- _", "* *", "—"): sai também
   if (out.length < lines.length) out = out.filter((l) => !l.trim() || /[\p{L}\p{N}]/u.test(l) || /\p{Extended_Pictographic}/u.test(l));
   out = out.join('\n');

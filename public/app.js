@@ -12,6 +12,7 @@ const NAV = [
   ['divulgador', '⚡', 'Divulgador Automático'],
   ['espelhamento', '⇄', 'Espelhamento'],
   ['postagens', '☷', 'Postagens'],
+  ['feedesp', '🧠', 'Feed Espelhamento'],
   ['analytics', '📈', 'Analytics'],
   ['fila', '☰', 'Fila de Envios'],
   ['§', 'Configurações'],
@@ -961,7 +962,7 @@ async function pLojas() {
   const modes = S.cfg.linkModes || {};
   return await mlApiCard() + Object.entries(CRED).map(([k, c]) => `<div class="card"><h2>${c.title} ${S.state.configured.includes(k) ? '<span class="tag ok">configurada</span>' : '<span class="tag warn">não configurada</span>'}</h2>
     <p class="muted">${c.help}</p>${c.fields.map(([f, l, t]) => `<label>${l}</label>${String(t).startsWith('select:') ? `<select data-k="${k}" data-f="${f}">${t.slice(7).split('|').map((o) => o.split('=')).map(([v, n]) => `<option value="${v}" ${((S.cfg.credentials[k][f] === 'longo' ? 'oficial' : S.cfg.credentials[k][f]) || (k === 'mercadolivre' ? 'oficial' : '')) === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : t === 'textarea' ? `<textarea data-k="${k}" data-f="${f}">${esc(S.cfg.credentials[k][f])}</textarea>` : `<input type="${t || 'text'}" data-k="${k}" data-f="${f}" value="${esc(S.cfg.credentials[k][f])}" autocomplete="off">`}`).join('')}
-    ${k === 'amazon' ? '<p class="muted"><b>Link no grupo:</b> sempre direto para a Amazon (link.amazon com o cookie, ou o link da Amazon com a sua tag), sem página no meio.</p>' : ''}${k === 'mercadolivre' ? '<p class="muted"><b>Atenção:</b> a página oficial do programa de afiliados do ML lista "usar encurtador de links externos" no que <b>não</b> fazer. Passar pelo seu site é escolha sua, com esse risco.</p>' : ''}<label ${k === 'amazon' ? 'style="display:none"' : ''}>Link no grupo</label><select data-mode="${k}" ${k === 'amazon' ? 'style="display:none"' : ''}><option value="curto" ${(modes[k] || (['amazon', 'mercadolivre'].includes(k) ? 'direto' : 'curto')) === 'curto' ? 'selected' : ''}>Curto, pelo meu site (gamespromo.com.br/r/…)</option><option value="direto" ${(modes[k] || (['amazon', 'mercadolivre'].includes(k) ? 'direto' : 'curto')) === 'direto' ? 'selected' : ''}>${k === 'mercadolivre' ? 'Curto do próprio ML (meli.la), recomendado' : 'Direto da loja'}</option></select>
+    ${k === 'amazon' ? '<p class="muted"><b>Atenção (Amazon):</b> a Amazon recomenda o encurtador dela (link.amazon / amzn.to) e pode banir a conta de quem <b>esconde</b> o link de afiliado. O link pelo seu site redireciona na hora para a Amazon com a sua tag visível (não esconde nada), mas a decisão é sua. Leia as Políticas do Programa de Associados antes.</p>' : ''}${k === 'mercadolivre' ? '<p class="muted"><b>Atenção:</b> a página oficial do programa de afiliados do ML lista "usar encurtador de links externos" no que <b>não</b> fazer. Passar pelo seu site é escolha sua, com esse risco.</p>' : ''}<label ${k === 'amazon' ? 'style="display:none"' : ''}>Link no grupo</label><select data-mode="${k}"><option value="curto" ${(modes[k] || (['amazon', 'mercadolivre'].includes(k) ? 'direto' : 'curto')) === 'curto' ? 'selected' : ''}>Curto, pelo meu site (gamespromo.com.br/r/…)</option><option value="direto" ${(modes[k] || (['amazon', 'mercadolivre'].includes(k) ? 'direto' : 'curto')) === 'direto' ? 'selected' : ''}>${k === 'mercadolivre' ? 'Curto do próprio ML (meli.la), recomendado' : 'Direto da loja'}</option></select>
     <div class="btns"><button class="btn" onclick="saveCreds()">Salvar</button></div></div>`).join('');
 }
 // API oficial do Mercado Livre: fotos sem depender da sessão do navegador nem do grupo de origem
@@ -1178,6 +1179,13 @@ function pConfig() {
       <p>Use o robô conversando com a sua IA, inclusive no celular. Exemplos: <i>"converte esse link e posta no Games Promo #1"</i>, <i>"quais as ofertas de PS5 no Feed das últimas 6 horas?"</i>, <i>"publica as 3 primeiras na fila"</i>, <i>"quantos cliques tive essa semana e qual grupo rendeu mais?"</i>.</p>
       <label>Endereço do conector (é a sua chave: não compartilhe)</label>
       <div class="row" style="grid-template-columns:1fr auto auto"><input type="text" id="mcp-url" readonly value="carregando…"><button class="btn sec" onclick="navigator.clipboard.writeText($('#mcp-url').value);toast('Copiado')">Copiar</button><button class="btn ghost" onclick="mcpRotate()">Gerar outro</button></div>
+      </div><div class="card"><h2>IA do robô (para o Feed Espelhamento)</h2><p class="muted">É a IA que filtra os posts dos grupos de origem com as regras que você ensina. Cole a chave de API de um destes serviços.</p>
+      <div class="row"><div><label>Serviço</label><select id="ai-prov">${[['meta', 'Muse (Meta) – dev.meta.ai'], ['openai', 'ChatGPT (OpenAI)'], ['anthropic', 'Claude (Anthropic)']].map(([k, l]) => `<option value="${k}" ${(S.cfg.ai?.provider || 'meta') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label>Modelo (deixe vazio para o padrão)</label><input type="text" id="ai-model" value="${esc(S.cfg.ai?.model || '')}" placeholder="muse-spark-1.1 / gpt-4o-mini / claude-haiku-5-5"></div></div>
+      <label>Chave da API</label><input type="password" id="ai-key" autocomplete="off" value="${S.cfg.ai?.apiKey ? '__mantido__' : ''}" placeholder="cole a chave aqui">
+      <label class="inline"><input type="checkbox" id="ai-on" ${S.cfg.ai?.enabled !== false ? 'checked' : ''}> Ligada</label>
+      <div class="btns"><button class="btn" onclick="saveAiCfg()">Salvar IA</button></div></div>
+      <div class="card"><h2>Usar o robô de dentro do Claude / Muse</h2>
       <h3>No Claude</h3><ol><li>claude.ai → <b>Configurações → Conectores → Adicionar conector personalizado</b>.</li><li>Nome: <b>Games Promo</b>. URL: cole o endereço acima. Salve.</li><li>Numa conversa, ative o conector no menu de ferramentas (ícone ⚙/+) e peça o que quiser. No app do celular funciona igual.</li></ol>
       <h3>No Muse</h3><ol><li>Mande para o Muse: <i>conecte no games promo pelo mcp</i> e o endereço acima (ou adicione em Conectores/MCP nas configurações dele, se aparecer).</li></ol>
       <p class="muted">Antes de postar, a IA sempre mostra o texto convertido e pede sua confirmação. Se a chave vazar, clique em <b>Gerar outro</b>: o endereço antigo para de funcionar na hora e você cola o novo no Claude/Muse.</p></div>`,
@@ -1186,6 +1194,7 @@ function pConfig() {
   if (cfgTab === 'ia') setTimeout(async () => { try { $('#mcp-url').value = (await api('mcp')).url; } catch (e) { $('#mcp-url').value = 'erro: ' + e.message; } }, 30);
   return head + body + (!['seguranca', 'ia'].includes(cfgTab) ? '<div class="btns"><button class="btn" onclick="saveConfigTab()">Salvar</button></div>' : '');
 }
+async function saveAiCfg() { S.cfg.ai = { provider: $('#ai-prov').value, model: $('#ai-model').value.trim(), apiKey: $('#ai-key').value.trim(), enabled: $('#ai-on').checked }; await saveCfg('IA salva ✔'); render(); }
 async function mcpRotate() { if (!confirm('Gerar um endereço novo? O antigo para de funcionar e você precisa colar o novo no Claude/Muse.')) return; $('#mcp-url').value = (await api('mcp/rotate', {})).url; toast('Novo endereço gerado'); }
 async function saveConfigTab() {
   const v = S.cfg.vitrine = { ...(S.cfg.vitrine || {}) };
@@ -1320,6 +1329,71 @@ function clearFeedFilters() {
   render();
 }
 let postsOpen = new Set();
+// ---------------- Feed Espelhamento: cada post do grupo de origem + IA que você ensina ----------------
+let feQ = { hours: 24, source: '', q: '' };
+async function pFeedEsp() {
+  const qs = new URLSearchParams(Object.entries({ ...feQ, limit: 80 }).filter(([, v]) => v !== '' && v != null)).toString();
+  const [d, ai] = await Promise.all([api(`posts?${qs}`), api('ai/rules')]);
+  S.feRows = d.rows || [];
+  S.groupNames = { ...(S.groupNames || {}), ...(d.names || {}) };
+  const gname = (j) => (j === '*' ? 'Todos os grupos' : S.groupNames[j] || j);
+  const sources = (d.bySource || []).map((b) => b.source).filter(Boolean);
+  const aiGroups = new Set(S.cfg.aiGroups || []);
+  const stTag = { enviada: ['enviada', 'ok'], ignorada: ['ignorada', ''], aguardando: ['aguardando', 'warn'], erro: ['erro', 'bad'] };
+  return `<div class="page-head"><h1>🧠 Feed Espelhamento</h1><p class="muted">Cada mensagem que chegou dos grupos de origem, completa (imagem e texto originais). Clique em <b>💬 Falar com a IA</b> e diga o que manter, o que tirar e quando usar a imagem do grupo. As regras salvas valem nos próximos posts.</p></div>
+  ${ai.configured ? '' : `<div class="card" style="border-color:var(--warn)"><b>Falta a chave da IA.</b> Vá em <a href="#config" onclick="cfgTab='ia'">Configurações → 🤖 Assistente de IA</a> e cole a chave do Muse, do ChatGPT ou do Claude.</div>`}
+  <div class="row" style="grid-template-columns:1fr 1fr;align-items:start">
+   <div class="card"><h2>Grupos de origem</h2><p class="muted">Marque <b>Sempre passar pela IA</b> para a IA filtrar todo post do grupo (mesmo sem regra sua: tira a divulgação do outro grupo e mantém o que é da oferta).</p>
+    <table><tr><th>Grupo</th><th>Posts (24h)</th><th>Sempre passar pela IA</th></tr>${(d.bySource || []).filter((b) => b.source && b.source !== 'manual' && b.source !== 'privado').map((b) => `<tr><td><a href="#" onclick="feQ.source='${b.source}';render();return false">${esc(gname(b.source))}</a></td><td>${b.n}</td><td><input type="checkbox" ${aiGroups.has(b.source) ? 'checked' : ''} onchange="toggleAiGroup('${b.source}',this.checked)"></td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nenhum post ainda.</td></tr>'}</table></div>
+   <div class="card"><h2>Regras que você ensinou (${ai.rules.length})</h2>
+    ${ai.rules.length ? ai.rules.map((r) => `<div class="item"><span class="tag ${r.kind === 'imagem' ? 'info' : ''}">${r.kind}</span> <span style="flex:1">${esc(r.rule)}</span><small>${esc(gname(r.source))}</small><button class="btn ghost sm" onclick="delAiRule(${r.id})">✕</button></div>`).join('') : '<p class="muted">Nenhuma ainda. Abra um post e fale com a IA.</p>'}</div>
+  </div>
+  <div class="card"><div class="row" style="grid-template-columns:1fr 200px 160px;gap:8px">
+    <input type="text" placeholder="Buscar no texto…" value="${esc(feQ.q)}" onchange="feQ.q=this.value;render()">
+    <select onchange="feQ.source=this.value;render()"><option value="">Todos os grupos</option>${sources.map((j) => `<option value="${j}" ${feQ.source === j ? 'selected' : ''}>${esc(gname(j))}</option>`).join('')}</select>
+    <select onchange="feQ.hours=this.value;render()">${[[6, '6 horas'], [24, '24 horas'], [72, '3 dias'], [168, '7 dias']].map(([v, l]) => `<option value="${v}" ${Number(feQ.hours) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+  <div class="fe-grid">${S.feRows.map((r, i) => { const t = stTag[r.status] || [r.status, '']; return `<div class="fe-card">
+    ${r.image ? `<img src="api/ai/orig-image/${r.id}" loading="lazy" onclick="window.open(this.src)">` : '<div class="fe-noimg">sem imagem</div>'}
+    <div class="fe-body"><div class="fe-meta"><b>${esc(gname(r.source))}</b><span class="tag ${t[1]}">${t[0]}</span><small>${new Date(r.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small></div>
+    <pre class="fe-text">${esc(r.orig_text || r.text)}</pre>
+    ${r.out_text ? `<details><summary>Como saiu no seu grupo</summary><pre class="fe-text">${esc(r.out_text)}</pre></details>` : r.reason ? `<p class="muted" style="font-size:12px">${esc(r.reason)}</p>` : ''}
+    <div class="btns"><button class="btn sm" onclick="aiChat(${i})">💬 Falar com a IA</button></div></div></div>`; }).join('') || '<p class="muted">Nenhuma mensagem no período.</p>'}</div>`;
+}
+async function toggleAiGroup(jid, on) { const s = new Set(S.cfg.aiGroups || []); on ? s.add(jid) : s.delete(jid); S.cfg.aiGroups = [...s]; await saveCfg(on ? 'Esse grupo agora passa pela IA ✔' : 'Removido da IA'); }
+async function delAiRule(id) { if (!confirm('Apagar essa regra?')) return; await api('ai/rules/' + id, undefined, 'DELETE'); render(); }
+let aiConv = null;
+function aiChat(i) {
+  const r = S.feRows[i];
+  aiConv = { post: r, history: [], last: null };
+  const lines = String(r.orig_text || r.text).split('\n').map((l, n) => `<div class="fe-line"><span>${n + 1}</span>${esc(l) || '&nbsp;'}</div>`).join('');
+  openModal(`<h2>💬 Falar com a IA</h2><p class="muted">Grupo: <b>${esc(S.groupNames[r.source] || r.source)}</b>. Ex.: <i>"mantenha as linhas de compra internacional e ICMS"</i>, <i>"tire a linha do alerta do morcegão"</i>, <i>"quando a imagem for um print de cupom assim, use a imagem original no meu grupo"</i>.</p>
+   <div class="row" style="grid-template-columns:${r.image ? '200px ' : ''}1fr;align-items:start;gap:12px">${r.image ? `<img src="api/ai/orig-image/${r.id}" style="width:100%;border-radius:10px;border:1px solid var(--line)">` : ''}<div class="fe-lines">${lines}</div></div>
+   <div id="ai-log" class="ai-log"></div>
+   <div class="row" style="grid-template-columns:1fr auto;gap:8px"><textarea id="ai-msg" rows="2" placeholder="O que você quer que a IA faça com essa mensagem?" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();aiSend()}"></textarea><button class="btn" id="ai-btn" onclick="aiSend()">Enviar</button></div>
+   <div class="btns"><button class="btn ghost" onclick="closeModal()">Fechar</button></div>`);
+  setTimeout(() => $('#ai-msg')?.focus(), 50);
+}
+function aiRender() {
+  const box = $('#ai-log'); if (!box) return;
+  box.innerHTML = aiConv.history.map((h, k) => h.role === 'eu' ? `<div class="ai-me">${esc(h.text)}</div>` : `<div class="ai-bot">${esc(h.text)}
+    ${h.data?.preview != null ? `<details ${k === aiConv.history.length - 1 ? 'open' : ''}><summary>Como a mensagem ficaria</summary><pre class="fe-text">${esc(h.data.preview)}</pre>${h.data.manter_imagem === true ? '<p>🖼 Usaria a imagem do grupo de origem.</p>' : h.data.manter_imagem === false ? '<p>🖼 Não usaria a imagem do grupo de origem.</p>' : ''}</details>` : ''}
+    ${h.data?.regra ? `<div class="ai-rule"><b>Regra proposta (${esc(h.data.regra.tipo)}):</b> ${esc(h.data.regra.texto)}<div class="btns"><button class="btn sm" onclick="aiSaveRule(${k},'grupo')">Salvar para este grupo</button><button class="btn sec sm" onclick="aiSaveRule(${k},'todos')">Salvar para todos os grupos</button></div></div>` : ''}</div>`).join('');
+  box.scrollTop = box.scrollHeight;
+}
+async function aiSend() {
+  const msg = $('#ai-msg').value.trim(); if (!msg) return;
+  $('#ai-msg').value = ''; $('#ai-btn').disabled = true;
+  aiConv.history.push({ role: 'eu', text: msg }); aiConv.history.push({ role: 'ia', text: 'Pensando…' }); aiRender();
+  try {
+    const d = await api('ai/chat', { postId: aiConv.post.id, message: msg, history: aiConv.history.slice(0, -2).map((h) => ({ role: h.role, text: h.role === 'ia' ? JSON.stringify({ resposta: h.text, regra: h.data?.regra || null }) : h.text })) });
+    aiConv.history[aiConv.history.length - 1] = { role: 'ia', text: d.resposta || 'Ok.', data: d };
+  } catch (e) { aiConv.history[aiConv.history.length - 1] = { role: 'ia', text: 'Erro: ' + e.message }; }
+  $('#ai-btn').disabled = false; aiRender();
+}
+async function aiSaveRule(k, scope) {
+  const r = aiConv.history[k].data.regra;
+  await guard(async () => { await api('ai/rules', { source: scope === 'todos' ? '*' : aiConv.post.source, kind: r.tipo, rule: r.texto }); toast('Regra salva ✔ Vale a partir do próximo post'); });
+}
 async function pPostagens() {
   const qs = new URLSearchParams(Object.entries(postsQ).filter(([, v]) => v !== '' && v != null)).toString();
   const d = await api(`posts?${qs}`);
@@ -1558,7 +1632,7 @@ async function gDesc() {
   });
 }
 
-const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, postagens: pPostagens, analytics: pAnalytics, grupos: pGrupos, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
+const PAGES = { inicio: pInicio, feed: pFeed, curadoria: pCuradoria, config: pConfig, shopee: pShopee, publicar: pPublicar, minhas: pMinhas, cupons: pCupons, links: pLinks, mensagem: pMensagem, divulgador: pDivulgador, espelhamento: pEspelhamento, postagens: pPostagens, feedesp: pFeedEsp, analytics: pAnalytics, grupos: pGrupos, fila: pFila, whatsapp: pWhatsapp, lojas: pLojas, templates: pTemplates, ferramentas: pFerramentas };
 async function render() {
   const fn = PAGES[page] || pInicio;
   const nav = NAV.find((n) => n[0] === page) || (page === 'shopee' ? [0, 0, 'Feed de Ofertas · Shopee'] : NAV[0]);
