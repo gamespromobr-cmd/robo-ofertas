@@ -1132,7 +1132,7 @@ async function delCta(id) { await api('ctas/' + id, undefined, 'DELETE'); render
 // ---------- Configurações ----------
 let cfgTab = 'site';
 function pConfig() {
-  const tabs = [['site', 'Meu Site'], ['tema', 'Tema'], ['redes', 'Redes Sociais'], ['encurtador', 'Encurtador Próprio'], ['wordpress', 'WordPress'], ['prefs', 'Preferências'], ['seguranca', 'Segurança']];
+  const tabs = [['site', 'Meu Site'], ['tema', 'Tema'], ['redes', 'Redes Sociais'], ['encurtador', 'Encurtador Próprio'], ['wordpress', 'WordPress'], ['prefs', 'Preferências'], ['ia', '🤖 Assistente de IA'], ['seguranca', 'Segurança']];
   const head = `<div class="tabs">${tabs.map(([k, l]) => `<button class="${cfgTab === k ? 'on' : ''}" onclick="cfgTab='${k}';render()">${l}</button>`).join('')}</div>`;
   const v = S.cfg.vitrine || {}; const p = S.cfg.profile; const w = S.cfg.wordpress || {}; const s = S.cfg.sending; const al = S.cfg.alerts || {};
   const url = location.origin + '/vitrine/';
@@ -1174,10 +1174,19 @@ function pConfig() {
       <div class="card"><h2>Ritmo de envio</h2><div class="row"><div><label>Espera mínima entre mensagens (s)</label><input type="number" id="s-min" value="${s.minDelaySec}"></div><div><label>Espera máxima (s)</label><input type="number" id="s-max" value="${s.maxDelaySec}"></div></div></div>`,
     seguranca: `<div class="card"><h2>Senha do painel</h2><label>Senha atual</label><input type="password" id="pw-cur" autocomplete="current-password"><label>Senha nova (mín. 10 caracteres)</label><input type="password" id="pw-new" autocomplete="new-password">
       <div class="btns"><button class="btn" onclick="changePw()">Trocar senha</button></div><p class="muted">Depois de trocar, você precisa entrar de novo.</p></div>`,
+    ia: `<div class="card"><h2>Assistente de IA (Claude e Muse)</h2>
+      <p>Use o robô conversando com a sua IA, inclusive no celular. Exemplos: <i>"converte esse link e posta no Games Promo #1"</i>, <i>"quais as ofertas de PS5 no Feed das últimas 6 horas?"</i>, <i>"publica as 3 primeiras na fila"</i>, <i>"quantos cliques tive essa semana e qual grupo rendeu mais?"</i>.</p>
+      <label>Endereço do conector (é a sua chave: não compartilhe)</label>
+      <div class="row" style="grid-template-columns:1fr auto auto"><input type="text" id="mcp-url" readonly value="carregando…"><button class="btn sec" onclick="navigator.clipboard.writeText($('#mcp-url').value);toast('Copiado')">Copiar</button><button class="btn ghost" onclick="mcpRotate()">Gerar outro</button></div>
+      <h3>No Claude</h3><ol><li>claude.ai → <b>Configurações → Conectores → Adicionar conector personalizado</b>.</li><li>Nome: <b>Games Promo</b>. URL: cole o endereço acima. Salve.</li><li>Numa conversa, ative o conector no menu de ferramentas (ícone ⚙/+) e peça o que quiser. No app do celular funciona igual.</li></ol>
+      <h3>No Muse</h3><ol><li>Mande para o Muse: <i>conecte no games promo pelo mcp</i> e o endereço acima (ou adicione em Conectores/MCP nas configurações dele, se aparecer).</li></ol>
+      <p class="muted">Antes de postar, a IA sempre mostra o texto convertido e pede sua confirmação. Se a chave vazar, clique em <b>Gerar outro</b>: o endereço antigo para de funcionar na hora e você cola o novo no Claude/Muse.</p></div>`,
   }[cfgTab];
   if (cfgTab === 'wordpress') setTimeout(() => { siteDailyStatusLoad(); siteStraysLoad(); }, 50);
-  return head + body + (cfgTab !== 'seguranca' ? '<div class="btns"><button class="btn" onclick="saveConfigTab()">Salvar</button></div>' : '');
+  if (cfgTab === 'ia') setTimeout(async () => { try { $('#mcp-url').value = (await api('mcp')).url; } catch (e) { $('#mcp-url').value = 'erro: ' + e.message; } }, 30);
+  return head + body + (!['seguranca', 'ia'].includes(cfgTab) ? '<div class="btns"><button class="btn" onclick="saveConfigTab()">Salvar</button></div>' : '');
 }
+async function mcpRotate() { if (!confirm('Gerar um endereço novo? O antigo para de funcionar e você precisa colar o novo no Claude/Muse.')) return; $('#mcp-url').value = (await api('mcp/rotate', {})).url; toast('Novo endereço gerado'); }
 async function saveConfigTab() {
   const v = S.cfg.vitrine = { ...(S.cfg.vitrine || {}) };
   const val = (id) => $(id)?.value?.trim();

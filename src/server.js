@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { expandTargets, getConfig, saveConfig, getHistory, getOffer } from './store.js';
 import { couponPostKind } from './parse.js';
 import { renderCampaign } from './art.js';
+import { mcpHandler, mcpToken } from './mcp.js';
 import { buildOffer, DEFAULT_MIRROR, listPosts, autoMedia, trackPost } from './mirror.js';
 import { convertLink, awinDomains, configuredStores, STORES, detectStore, expandUrl, isShortener, blockedHosts } from './links.js';
 import { db, IMAGES_DIR, logEvent } from './db.js';
@@ -196,6 +197,9 @@ export function createServer({ wa }) {
   });
   r.get('/', (req, res) => res.sendFile(path.join(PUBLIC, verify(cookieOf(req).ro_sess) ? 'index.html' : 'login.html')));
   r.use('/static', express.static(PUBLIC, { index: false }));
+
+  // ---- Conector de IA (Claude / Muse): autenticado pela chave no endereço ----
+  r.all('/mcp/:token', mcpHandler(wa));
 
   // ---- Extensão do Chrome (autenticada pelo token dela, não pelo login do painel) ----
   const extAuth = (req, res, next) => {
@@ -660,6 +664,8 @@ export function createServer({ wa }) {
   });
 
   r.get('/api/connections', h(() => conn));
+  r.get('/api/mcp', h((req) => ({ url: `${req.protocol}://${req.get('host')}${BASE}/mcp/${mcpToken()}` })));
+  r.post('/api/mcp/rotate', h((req) => ({ url: `${req.protocol}://${req.get('host')}${BASE}/mcp/${mcpToken({ rotate: true })}` })));
   r.get('/api/promo-lines', h(async () => ({ items: (await import('./promo.js')).promoStats(), phrases: getConfig().stripPhrases || [] })));
   // API oficial do Mercado Livre (fotos sem depender da sessão do navegador)
   r.get('/api/mlapi', h(() => mlApiStatus()));

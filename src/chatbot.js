@@ -11,7 +11,7 @@ const STORE_NAME = { mercadolivre: 'Mercado Livre', amazon: 'Amazon', shopee: 'S
 const brl = (v) => 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // Só o link (sem nome/preço): busca o nome, o preço e a foto na página da loja e monta a oferta
-async function composeFromLink(text) {
+export async function composeFromLink(text) {
   const url = (text.match(/https?:\/\/\S+/) || [])[0];
   const rest = text.replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
   if (!url || rest.length > 12 || /desconto\.games|descpromo\.com|godg\.me/i.test(url)) return null;
@@ -49,13 +49,13 @@ export function isAllowedSender(phoneJid, isSelf) {
   return c.numbers.some((n) => sameNumber(n, String(phoneJid).split('@')[0]));
 }
 
-async function build(text) {
+export async function build(text) {
   const cfg = getConfig();
   const m = { ...DEFAULT_MIRROR, stores: configuredStores(cfg.credentials), onlyStoreLinks: false, dropFailed: false, keepListAsIs: false };
   return buildOffer(String(text || ''), m, cfg);
 }
 
-async function makeImage(built, text) {
+export async function makeImage(built, text) {
   let image = (await autoMedia(built, text).catch(() => null))?.buffer || null;
   if (!image && couponPostKind(text)) {
     const codes = [...new Set([...text.matchAll(/cupom\s*:?\s*\*?`*([A-Z0-9][A-Z0-9_-]{3,24})/gi)].map((x) => x[1]).filter((c) => /[A-Z]/.test(c)))];
@@ -66,12 +66,12 @@ async function makeImage(built, text) {
   return image;
 }
 
-function targetName(wa, t) {
+export function targetName(wa, t) {
   if (String(t).startsWith('list:')) return `Lista: ${(getConfig().lists || []).find((l) => l.id === String(t).slice(5))?.name || t}`;
   return wa.groups?.get?.(t)?.subject || t;
 }
 
-async function post(wa, p, targets) {
+export async function post(wa, p, targets) {
   const jids = expandTargets(targets);
   const sent = [];
   for (const jid of jids) {
