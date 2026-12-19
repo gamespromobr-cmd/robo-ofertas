@@ -11,7 +11,8 @@ import { getConfig } from './store.js';
 db.exec(`CREATE TABLE IF NOT EXISTS promo_lines (source TEXT, h TEXT, line TEXT, n INTEGER DEFAULT 0, last_msg TEXT, first_at INTEGER, last_at INTEGER, PRIMARY KEY (source, h))`);
 
 const PROMO = /(marque\s+[#@]|[#@]\w+\s+nas\s+redes|nas redes (pra|para) (gente|n[oó]s)|conseguiu comprar|comprou\s?\?|siga[- ](a gente|n[oó]s|nosso|nossa|o perfil|a p[aá]gina|no insta)|nosso (grupo|canal|insta(gram)?|perfil|tiktok|site)|nossa (comunidade|p[aá]gina|rede)|entre (no|em nosso|para o) (grupo|canal)|convide (seus )?amigos|compartilhe (com|esse|este|o grupo|nosso)|indique (o grupo|nosso)|^\s*rede\s+[\w ]{2,30}\s*[-–:]|ative as notifica|fixe (o|nosso) grupo|link do (nosso )?grupo)/i;
-const KEEP = /(frete|cupom|pix|parcel|sem juros|entrega|envio|estoque|pr[eé]-venda|lan[cç]amento|garantia|vendido|full|prime|app|aplicativo|desconto|off\b|r\$)/i;
+// Informação da oferta que se repete em muitos posts mas é útil para quem compra (taxa, importação, ICMS, limite...)
+const KEEP = /(frete|cupom|pix|parcel|sem juros|entrega|envio|estoque|pr[eé]-venda|lan[cç]amento|garantia|vendido|full|prime|app|aplicativo|desconto|off\b|r\$|internacional|importad|taxa|imposto|icms|tribut|nacional|carrinho|resgat|aplique|ativ[ea] o cupom|limite|por cpf|unidade|meli\+|exclusivo|assinante|lacrad|usado|seminovo|recondicionad|m[ií]dia f[ií]sica|c[oó]digo digital|dublad|legendad|portugu[eê]s|steelbook|edi[cç][aã]o|v[aá]lid|expira|acaba|esgot|at[eé] (as|às|o dia)|\d+\s*h\b|hoje|amanh[aã])/i;
 const ONLY_TAGS = /^[\s#@\w.\-|·•]*$/;
 
 const norm = (l) => String(l).replace(/[*_~`]/g, '').replace(/\p{Extended_Pictographic}|️/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
